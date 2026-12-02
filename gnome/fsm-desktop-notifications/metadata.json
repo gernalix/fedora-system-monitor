@@ -1,0 +1,9 @@
+{
+  "uuid": "fsm-desktop-notifications@gernalix.github.com",
+  "name": "FSM Desktop Notifications",
+  "description": "Archive GNOME notification text locally in Fedora System Monitor and limit banners to five seconds.",
+  "shell-version": ["51"],
+  "session-modes": ["user", "unlock-dialog"],
+  "version": 1,
+  "url": "https://github.com/gernalix/fedora-system-monitor"
+}

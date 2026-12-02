@@ -616,6 +616,12 @@ def _run_scope(scope: str, config: dict[str, Any], db: Database) -> dict[str, An
     maintenance: dict[str, Any] = {}
     try:
         result = collect_scope(scope, config, db)
+        if scope == "minute":
+            from fedora_system_monitor.capsules.desktop_notifications import import_inbox
+            try:
+                maintenance["desktop_notifications"] = import_inbox(db)
+            except Exception as exc:
+                result.errors.append(f"desktop_notifications: {type(exc).__name__}")
         metrics_inserted = db.insert_metrics(result.metrics, cadence_seconds=cadence, collector_run_id=run_id)
         events_inserted = db.insert_events(result.events, collector_run_id=run_id)
         if result.process_snapshot is not None:

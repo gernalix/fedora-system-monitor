@@ -149,3 +149,28 @@ scelte confermate sulle app dell'utente e un pannello Chrome con limiti per-tab 
 In `[storage]`, `capacity_alert_exempt_uuids = ["22E02106E020E1B1"]` mantiene le misure dello spazio libero ma esclude i relativi allarmi, anche a disco pieno. La corrispondenza usa l’UUID del filesystem, indipendentemente dal percorso di montaggio, e prevale sulle soglie personalizzate. Gli altri filesystem continuano a usare le proprie soglie.
 
 Per lo stesso volume, `expected_devices = [{ uuid = "22E02106E020E1B1", required = false }]` rende normale anche l’assenza del disco. Errori I/O, SMART e filesystem diventati in sola lettura restano controllati. Per riattivare gli avvisi di spazio basta rimuovere l’UUID dalla lista; per richiedere il disco montato impostare `required = true`.
+
+### Private GNOME notification history
+
+On GNOME Shell 51, run scripts/install-desktop-notifications.sh as the desktop
+user after deploying the FSM runtime (schema v8). A new local extension may only
+be discovered after logging out and back in. The banner expires after five
+seconds without changing its urgency; non-transient messages stay in GNOME's
+notification center according to native policy.
+
+Notifications that enter GNOME Shell's Source pipeline are captured (including
+internal Shell notifications), as received/updated/dismissed lifecycle events.
+The extension writes private atomic JSON records into the root-owned, desktop
+group-writable FSM inbox. The existing minute collector imports a bounded batch
+into desktop_notifications; it removes a file only after SQLite commit.
+Retries do not duplicate records. The table has no age retention and is not part
+of the context-index export or Telegram notifications. It contains sensitive
+text; keep the database and backups private. Images/actions and notifications
+never admitted to the Shell are not recorded; extremely long text is bounded
+and flagged. Old notifications before activation are not retrospectively
+available. Disable the extension to stop capture and restore native banner
+behavior. Existing history is preserved.
+
+Before migrating an existing v7 live database, create and verify an online
+SQLite backup using the existing FSM Database.backup API. The migration itself
+is additive and transactional; it does not rewrite existing tables.

@@ -72,10 +72,10 @@ class DatabaseTests(unittest.TestCase):
         self.db.close()
         with sqlite3.connect(self.database_path) as connection:
             connection.execute("DROP INDEX idx_metrics_service_latest")
-            connection.execute("DELETE FROM schema_versions WHERE version=7")
+            connection.execute("DELETE FROM schema_versions WHERE version>=7")
         upgraded = Database(self.database_path)
         try:
-            self.assertEqual(upgraded.initialize(), 7)
+            self.assertEqual(upgraded.initialize(), SCHEMA_VERSION)
             self.assertEqual(upgraded.query(query), previous)
             self.assertTrue(upgraded.check_indexes()["ok"])
             backups = list(self.database_path.parent.glob("monitor.sqlite3.pre-v7-*.bak"))

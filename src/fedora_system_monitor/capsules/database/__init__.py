@@ -28,12 +28,14 @@ from .retention import RetentionStorageMixin, DEFAULT_METRIC_RETENTION_DAYS, _pe
 from .shared import DAILY_OTHER_SERIES, StorageError, _json_dumps, _json_loads, _SEVERITY_RANK
 
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 DEFAULT_TIMEZONE = "Europe/Copenhagen"
 
 
 
 _EXPECTED_INDEXES = {
+    "idx_desktop_notifications_time",
+    "idx_desktop_notifications_id",
     "idx_process_scans_time",
     "idx_process_identity_pid",
     "idx_process_identity_name",
@@ -663,6 +665,12 @@ class Database(AlertStorageMixin, RetentionStorageMixin):
                     connection.execute(statement)
                 utc, _ = self._timestamps()
                 connection.execute("INSERT INTO schema_versions VALUES(?,?,?)", (7, utc, "indexed current service health lookup"))
+            if current < 8:
+                from ..desktop_notifications import SCHEMA
+                for statement in SCHEMA:
+                    connection.execute(statement)
+                utc, _ = self._timestamps()
+                connection.execute("INSERT INTO schema_versions VALUES(?,?,?)", (8, utc, "private GNOME desktop notification history"))
         if str(self.path) != ":memory:":
             try:
                 os.chmod(self.path, 0o640)
@@ -1253,7 +1261,7 @@ class Database(AlertStorageMixin, RetentionStorageMixin):
 
         tables = (
             "periodic_metrics", "events", "alerts", "hardware_inventory", "software_inventory",
-            "collector_runs", "config_versions", "dedup_state", "metric_aggregates", "summaries",
+            "collector_runs", "config_versions", "dedup_state", "metric_aggregates", "summaries", "desktop_notifications",
         )
         return {table: int(self.query(f"SELECT COUNT(*) AS count FROM {table}")[0]["count"]) for table in tables}
 
