@@ -58,6 +58,7 @@ def risk_title(risk):
     return {
         'io': 'Attese disco/I/O elevate',
         'memory': 'Pressione RAM elevata',
+        'memory_stall': 'Attese nel recupero della memoria',
         'disk': 'Spazio disco insufficiente',
         'healthy': 'Pressione in rientro',
         'unknown': 'Misurazione incompleta',

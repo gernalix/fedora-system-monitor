@@ -158,7 +158,7 @@ def watch(config,db,stop):
                 if (risk.kind,risk.level,event)!=last_saved or risk.level>0 or s.at-last_persisted>=60:
                     db.set_state('incident',record,namespace='resource_rescue')
                     if (risk.kind,risk.level,event)!=last_saved:
-                        db.insert_events({'name':'resource_rescue_state','category':'memory' if risk.kind=='memory' else 'system',
+                        db.insert_events({'name':'resource_rescue_state','category':'memory' if risk.kind in {'memory', 'memory_stall'} else 'system',
                             'severity':'critical' if risk.level==2 else 'warning' if risk.level==1 else 'info',
                             'source':'resource_rescue','details':{'state':event,'kind':risk.kind,'level':risk.level}})
                     last_saved=(risk.kind,risk.level,event);last_persisted=s.at

@@ -47,6 +47,30 @@ class PressureTests(unittest.TestCase):
         self.assertEqual(classify(metrics(available=12,memory_some=0),CFG,triggered=True).level,1)
         self.assertEqual(classify(metrics(available=50,memory_some=0),CFG,triggered=True).level,0)
 
+    def test_full_stall_with_available_memory_needs_confirmation(self):
+        from fedora_system_monitor.capsules.resource_rescue.dialog import risk_title
+        gate = Gate(CFG)
+        def stall(at):
+            return metrics(at, available=55.1, memory_some=7.8, memory_full=7.8)
+        event, risk = gate.step(stall(100))
+        self.assertEqual((event, risk.level), ('debounce', 1))
+        self.assertEqual(risk_title(risk), 'Attese nel recupero della memoria')
+        self.assertEqual(gate.step(metrics(102))[0], 'healthy')
+        self.assertEqual(gate.step(stall(104))[0], 'debounce')
+        self.assertEqual(gate.step(metrics(105, memory_full=None))[0], 'unknown')
+        self.assertEqual(gate.step(stall(111))[0], 'debounce')
+        self.assertEqual(gate.step(stall(114))[0], 'debounce')
+        event, risk = gate.step(stall(116))
+        self.assertEqual((event, risk.kind, risk.level), ('open', 'memory_stall', 2))
+
+    def test_oom_or_low_memory_bypasses_stall_confirmation(self):
+        for urgent in (metrics(101, oom=1, memory_full=None),
+                       metrics(101, available=3, memory_some=4)):
+            gate = Gate(CFG)
+            gate.step(metrics(100, memory_full=8))
+            event, risk = gate.step(urgent)
+            self.assertEqual((event, risk.kind, risk.level), ('open', 'memory', 2))
+
     def test_missing_and_reset_metrics_do_not_become_zero(self):
         self.assertEqual(classify(metrics(available=None),CFG).kind,'unknown')
         with tempfile.TemporaryDirectory() as tmp:
@@ -73,7 +97,7 @@ class PressureTests(unittest.TestCase):
 
     def test_single_dialog_no_popup_storm_or_fake_recovery(self):
         g=Gate(CFG)
-        bad=lambda at:metrics(at,memory_full=8)
+        bad=lambda at:metrics(at,available=4,memory_full=8)
         self.assertEqual(g.step(bad(100))[0],'open')
         for at in range(101,200): self.assertEqual(g.step(bad(at),dialog_active=True)[0],'active')
         self.assertEqual(g.step(metrics(201,available=16))[0],'healthy')
@@ -95,9 +119,9 @@ class PressureTests(unittest.TestCase):
 
     def test_locked_pending_then_unlocked_dispatch(self):
         g=Gate(CFG)
-        self.assertEqual(g.step(metrics(memory_full=8),locked=True)[0],'pending')
+        self.assertEqual(g.step(metrics(available=4,memory_full=8),locked=True)[0],'pending')
         self.assertTrue(g.state['pending'])
-        self.assertEqual(g.step(metrics(106,memory_full=8),locked=False)[0],'open')
+        self.assertEqual(g.step(metrics(106,available=4,memory_full=8),locked=False)[0],'open')
 
 
 class DialogCopyTests(unittest.TestCase):

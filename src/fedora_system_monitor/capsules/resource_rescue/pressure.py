@@ -1,5 +1,5 @@
 """Small read-only live resource samples, independent of minute history latency."""
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 import os
 import time
@@ -94,12 +94,17 @@ class Risk:
 
 
 def classify(s, cfg, *, triggered=False):
+    if (s.oom or 0) > 0:
+        return Risk('memory', 2, 'Il kernel ha terminato un processo per esaurimento della memoria.')
     # Missing data is UNKNOWN, never a fabricated healthy zero.
     if s.available is None or s.memory_some is None or s.memory_full is None:
         return Risk('unknown',-1,'Misure RAM/PSI non disponibili: recupero non verificabile.')
     supporting=triggered or s.memory_some>=cfg['support_psi_percent'] or (s.swap_out or 0)>=cfg['swap_out_mib_s']*1024**2 or (s.reclaim or 0)>=cfg['reclaim_pages_s']
-    if (s.oom or 0)>0 or s.memory_full>=cfg['emergency_psi_full'] or (s.available<cfg['emergency_available'] and supporting):
-        return Risk('memory',2,'Pressione RAM grave: rischio di blocco/OOM, senza garanzia di preavviso.')
+    full_stall = s.memory_full >= cfg['emergency_psi_full']
+    if full_stall and s.available >= cfg['warning_available']:
+        return Risk('memory_stall', 1, 'I processi hanno atteso il recupero di memoria. La RAM disponibile è sopra la soglia di allarme.')
+    if full_stall or (s.available < cfg['emergency_available'] and supporting):
+        return Risk('memory', 2, 'RAM disponibile bassa e pressione elevata. Il sistema rischia un blocco o un OOM.')
     if (s.available<cfg['warning_available'] and supporting) or s.memory_some>=cfg['warning_psi_some']:
         return Risk('memory',1,'RAM disponibile bassa con stall/reclaim, oppure PSI RAM sostenuta.')
     for volume in s.volumes:
@@ -130,7 +135,10 @@ class Gate:
     def step(self,s,*,triggered=False,locked=False,dialog_active=False):
         risk=classify(s,self.cfg,triggered=triggered)
         signature=(risk.kind,risk.level)
-        if risk.level<0: return 'unknown',risk
+        if risk.level < 0:
+            self.since = self.pending = None
+            self.healthy = 0
+            return 'unknown', risk
         if risk.level==0:
             self.since=None;self.pending=None
             self.healthy=self.healthy+1 if clearly_healthy(s,self.cfg) else 0
@@ -141,8 +149,12 @@ class Gate:
         self.healthy=0
         if signature!=self.pending:
             self.pending=signature;self.since=s.at
+            if risk.kind == 'memory_stall':
+                return 'debounce', risk
         if s.at-(self.since if self.since is not None else s.at)<(0 if risk.level==2 else self.cfg['debounce_seconds']):
             return 'debounce',risk
+        if risk.kind == 'memory_stall':
+            risk = replace(risk, level=2)
         worsened=risk.level>self.state.get('level',0) or risk.kind!=self.state.get('kind',risk.kind)
         self.state.update(incident=True,kind=risk.kind,level=risk.level)
         if locked:

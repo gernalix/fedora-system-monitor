@@ -10,8 +10,12 @@ opzionale descritto sotto anticipa le soglie del solo utente operatore.
 
 La sola RAM allocata, swap/zram occupato o CPU alta non provano rischio OOM.
 Il warning predefinito richiede MemAvailable <15% con PSI/reclaim/swap-out,
-oppure PSI RAM some ≥10%; l'emergenza richiede PSI full ≥5%, OOM recente,
-oppure MemAvailable <5% con pressione corroborante. I trigger kernel sono hint
+oppure PSI RAM some ≥10%. Con MemAvailable ≥15%, il primo campione PSI full ≥5%
+segnala attesa nel recupero della memoria. Il popup richiede un altro campione
+sopra soglia dopo almeno `debounce_seconds` (5 s di default). Un campione sano
+o incompleto interrompe la conferma. Un OOM osservato, PSI full ≥5% con RAM
+sotto la soglia di warning, oppure MemAvailable <5% con pressione corroborante
+passano subito alla gestione dell'emergenza. I trigger kernel sono hint
 some RAM 100 ms / 2 s e full I/O 200 ms / 2 s; non costituiscono da soli prova OOM.
 Si rilevano anche capacità/inode critici e PSI I/O sostenuta. Il daemon mantiene
 `ProtectHome=yes`: per capacità/inode riusa le misure del collector esistente,
