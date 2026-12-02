@@ -1,12 +1,13 @@
 {
   "manifest_version": 3,
   "name": "FSM Schede Chrome",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "description": "Titoli temporanei nel dialogo FSM e gestione manuale sicura delle schede; nessuna metrica per-tab inventata.",
   "permissions": [
     "tabs",
     "nativeMessaging"
   ],
+  "optional_permissions": ["webNavigation"],
   "action": {
     "default_popup": "popup.html",
     "default_title": "FSM Schede Chrome"

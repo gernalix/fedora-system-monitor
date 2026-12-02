@@ -90,34 +90,26 @@ limita questa API al canale Dev. La
 fornisce tabId/stato e discard/remove, non CPU, RSS/private footprint o I/O
 attribuibili in modo affidabile alle singole schede. Non si usa JS heap come
 RAM totale, non si divide arbitrariamente il totale Chrome fra schede e non si
-termina un renderer condiviso. In questa integrazione quelle metriche e il
-mapping a PID Linux sono **N/D**. La classifica è per inattività, non per consumo.
+termina un renderer condiviso. Il pannello ordina per inattività e lascia le metriche esclusive per scheda N/D.
 
-Il dialogo GTK ora mostra direttamente **titoli effimeri di schede Chrome**
-in una sezione distinta dai processi. I nomi non sono attribuiti ai PID: per
-identificare il processo di una scheda e le relative metriche aprire il Task
-Manager Chrome (Maiusc+Esc, colonna PID). Se l'estensione non è attiva, il
-dialogo dichiara che i titoli non sono disponibili anziché inventarli.
+Nel popup dell’estensione, «Mostra i PID dei renderer nel monitor FSM» richiede
+il permesso facoltativo Chrome Stable `webNavigation`. Con il consenso dato,
+FSM legge tramite `getAllFrames` l’ID Chromium del documento principale attivo
+e lo confronta con `--renderer-client-id` dei processi della stessa istanza
+browser che ha avviato l’host nativo. Il dialogo mostra titolo, PID Linux e RSS
+del processo all’ora del campione. Due schede possono condividere il processo.
+Iframe, worker ed estensioni possono averne altri. Per identificativi assenti,
+ambigui, schede scaricate o browser non riconosciuti, il PID resta N/D.
 
-L'estensione FSM aggiorna un piccolo snapshot senza polling, solo su eventi
-delle schede, all'avvio o quando si apre il suo pannello. Lo snapshot mostra
-fino a 16 titoli (scheda attiva per prima, poi le inattive da meno recentemente
-usate), stato e conteggio totale; nessuna classifica di consumo per tab.
-L'host nativo **oneshot** riceve esclusivamente titoli limitati e flag
-attiva/scaricata, senza URL, tabId o PID, e li conserva in un file 0600 nella
-tmpfs privata `/run/user/UID/fsm-chrome-tabs.json`, leggibile per 30 minuti
-dall'ultimo evento. Sono scartati payload malformati o troppo grandi.
-L'host mantiene anche la receipt di capability
-`/run/user/UID/fsm-chrome-capabilities.json`. Nessuna history, contenuto di
-pagina, titolo o metrica personale passa al DB FSM o ai log, e non si crea un
-secondo daemon, poller o database. Un browser senza modifiche alle schede per
-oltre 30 minuti può richiedere di aprire il pannello estensione per aggiornare
-l'elenco.
-
-L'estensione richiede `tabs` e `nativeMessaging` solo per questo host, senza
-host permissions, debugger, content script o accesso alle pagine. Ha ID stabile
-`obbebjalncbgeghmpnpanmhidlejapbi`; il relativo host accetta solo tale origine.
-Il service worker dell'estensione deve essere ricaricato dopo l'aggiornamento della cartella installata.
+Lo snapshot si aggiorna sugli eventi delle schede, all’avvio e all’apertura del
+pannello, senza polling. Senza il permesso conserva fino a 16 titoli; con il
+permesso fino a 128, in entrambi i casi mostrando il totale. Nessun URL o
+contenuto pagina passa all’host. Titoli e relazioni rimangono nel file privato
+0600 `/run/user/UID/fsm-chrome-tabs.json`, leggibile dal dialogo per 30 minuti.
+Il database FSM conserva i suoi consueti campioni numerici. Il PID osservato
+serve solo alla diagnosi. Per installazioni precedenti, dopo il deploy usare
+«Ricarica» in chrome://extensions e autorizzare il pulsante nel popup.
+L’estensione mantiene l’ID `obbebjalncbgeghmpnpanmhidlejapbi`.
 Ogni scaricamento/chiusura richiede numero e conferma ulteriore. Dopo la conferma
 ricontrolla sessione, tabId, finestra e navigazione; cambiamenti invalidano
 l'elenco. Scaricamento rifiutato per schede attive/audio/fissate/protette.

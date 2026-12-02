@@ -102,7 +102,7 @@ def classify(s, cfg, *, triggered=False):
     supporting=triggered or s.memory_some>=cfg['support_psi_percent'] or (s.swap_out or 0)>=cfg['swap_out_mib_s']*1024**2 or (s.reclaim or 0)>=cfg['reclaim_pages_s']
     full_stall = s.memory_full >= cfg['emergency_psi_full']
     if full_stall and s.available >= cfg['warning_available']:
-        return Risk('memory_stall', 1, 'I processi hanno atteso il recupero di memoria. La RAM disponibile è sopra la soglia di allarme.')
+        return Risk('memory_stall', 1, 'I processi hanno atteso il recupero di memoria. La RAM disponibile è almeno pari alla soglia di allarme.')
     if full_stall or (s.available < cfg['emergency_available'] and supporting):
         return Risk('memory', 2, 'RAM disponibile bassa e pressione elevata. Il sistema rischia un blocco o un OOM.')
     if (s.available<cfg['warning_available'] and supporting) or s.memory_some>=cfg['warning_psi_some']:

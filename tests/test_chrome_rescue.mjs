@@ -37,3 +37,21 @@ assert.equal(JSON.stringify(titlePacket).includes('https://'),false);
 assert.equal(JSON.stringify(titlePacket).includes('windowId'),false);
 assert.equal(JSON.stringify(titlePacket).includes('linuxPid'),false);
 console.log('Chrome rescue: snapshot/session/reuse/confirmation/shared-memory/privacy/degraded tests PASS');
+const {collectTabTitles}=await import('../chrome/resource-rescue/model.js');
+const requested=[];
+const tabs=[tab,{...tab,id:43,discarded:true},{...tab,id:44,incognito:true},
+  {...tab,id:45},{...tab,id:46,pendingUrl:'https://pending.test'}];
+const navApi={permissions:{contains:async()=>true},webNavigation:{getAllFrames:async ({tabId})=>{
+  requested.push(tabId);
+  return [
+    {frameId:2,documentLifecycle:'active',url:tab.url,processId:99},
+    {frameId:0,documentLifecycle:'cached',url:tab.url,processId:88},
+    {frameId:0,documentLifecycle:'active',url:tabId===45?'https://other.test':tab.url,processId:7}
+  ];
+}}};
+const mapped=await collectTabTitles(navApi,tabs,'session');
+assert.deepEqual(requested,[42,45]);
+assert.deepEqual(mapped.tabs.map(t=>t.renderer),[7,null,null,null]);
+assert.ok(!JSON.stringify(mapped).includes('https://'));
+navApi.permissions.contains=async()=>false;
+assert.ok(!(await collectTabTitles(navApi,tabs,'session')).tabs.some(t=>'renderer' in t));

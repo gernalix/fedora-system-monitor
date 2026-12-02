@@ -9,8 +9,10 @@ import sys
 import tempfile
 import time
 
-MAX_FRAME = 16384
-MAX_TABS = 16
+from .chrome_renderers import resolve_renderers
+
+MAX_FRAME = 131072
+MAX_TABS = 128
 MAX_TITLE = 120
 MAX_AGE_SECONDS = 1800
 CAP_KEYS = {'session', 'processes_exposed', 'tabs_available', 'browser_major'}
@@ -44,8 +46,11 @@ def receive(stream):
         if type(tabs) is not list or not 0 <= len(tabs) <= min(MAX_TABS, value['total']):
             raise ValueError('tab rows')
         for tab in tabs:
-            if type(tab) is not dict or set(tab) != {'title', 'active', 'discarded'}:
+            if type(tab) is not dict or set(tab) not in ({'title', 'active', 'discarded'}, {'title', 'active', 'discarded', 'renderer'}):
                 raise ValueError('tab metadata')
+            renderer = tab.get('renderer')
+            if renderer is not None and (type(renderer) is not int or not 0 < renderer <= 2**31-1 or tab['discarded']):
+                raise ValueError('renderer ID')
             title = tab['title']
             if type(title) is not str or not 1 <= len(title) <= MAX_TITLE or not title.isprintable():
                 raise ValueError('unsafe tab title')
@@ -81,8 +86,10 @@ def persist(value, root):
 
 
 def persist_tabs(value, root):
-    # No URLs, tab IDs, Linux PIDs, history, database, or persistent file.
     data = {**value, 'observed_at_utc': time.time()}
+    clients = {t['renderer'] for t in value['tabs'] if t.get('renderer') is not None}
+    if clients:
+        data['processes'] = {str(k): v for k, v in resolve_renderers(clients).items()}
     _write_private(root, 'fsm-chrome-tabs.json', data)
     return data
 
@@ -98,7 +105,7 @@ def read_recent_tabs(root, *, now=None):
                 or stat.S_IMODE(info.st_mode) != 0o600 or info.st_size > MAX_FRAME):
             return None
         data = json.loads(os.read(fd, MAX_FRAME + 1))
-        if not isinstance(data, dict) or set(data) != TAB_KEYS | {'observed_at_utc'}:
+        if not isinstance(data, dict) or set(data) not in (TAB_KEYS | {'observed_at_utc'}, TAB_KEYS | {'observed_at_utc', 'processes'}):
             return None
         timestamp = data['observed_at_utc']
         age = (time.time() if now is None else now) - timestamp
@@ -106,6 +113,14 @@ def read_recent_tabs(root, *, now=None):
                 or data['kind'] != 'tabs' or type(data['total']) is not int):
             return None
         # Reuse the native input validation for titles and field bounds.
+        processes = data.get('processes', {})
+        if type(processes) is not dict or len(processes) > MAX_TABS:
+            return None
+        for client, row in processes.items():
+            if (not re.fullmatch(r'[1-9][0-9]{0,9}', client) or type(row) is not dict
+                    or set(row) != {'pid', 'start_ticks', 'rss_bytes'}
+                    or any(type(n) is not int or n < 0 for n in row.values()) or row['pid'] <= 0):
+                return None
         raw = json.dumps({key: data[key] for key in TAB_KEYS}, ensure_ascii=False).encode()
         receive_bytes = struct.pack('<I', len(raw)) + raw
         import io
@@ -119,6 +134,15 @@ def read_recent_tabs(root, *, now=None):
             os.close(fd)
 
 
+def renderer_label(tab, data):
+    if 'renderer' not in tab:
+        return ''
+    row = data.get('processes', {}).get(str(tab['renderer']))
+    if not row:
+        return 'PID N/D'
+    return f"PID {row['pid']} · {row['rss_bytes'] / 1024**2:.0f} MiB RSS del processo"
+
+
 def describe_tabs(data):
     preface = 'Chrome: i processi elencati NON corrispondono necessariamente a singole schede.'
     if data is None:
@@ -126,7 +150,7 @@ def describe_tabs(data):
                           'oppure il Task Manager Chrome (Maiusc+Esc, colonna PID).')
     rows = data['tabs']
     details = [f'  • {t["title"]} · ' + ('attiva' if t['active'] else
-               'già scaricata' if t['discarded'] else 'inattiva') for t in rows]
+               'già scaricata' if t['discarded'] else 'inattiva') + (' · ' + renderer_label(t,data) if 'renderer' in t else '') for t in rows]
     count = f'{len(rows)}/{data["total"]}' if data['total'] != len(rows) else str(len(rows))
     return ('\n'.join([preface,
         f'Schede Chrome, titoli osservati {data["age_seconds"]} s fa ({count}; NON ordinate per consumo):',
@@ -140,7 +164,7 @@ def main():
         value = receive(sys.stdin.buffer)
         if value.get('kind') == 'tabs':
             persist_tabs(value, f'/run/user/{os.getuid()}')
-            result = {'ok': True, 'stored': 'volatile_titles_only'}
+            result = {'ok': True, 'stored': 'volatile_tabs'}
         else:
             persist(value, f'/run/user/{os.getuid()}')
             result = {'ok': True, 'metrics': 'not_available', 'stored': 'capabilities_only'}

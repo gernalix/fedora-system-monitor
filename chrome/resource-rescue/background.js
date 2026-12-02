@@ -1,15 +1,18 @@
 /* Event-driven tab-title snapshots only. No polling, storage, URLs or tab PID guesses. */
-import {tabTitleSnapshot} from './model.js';
+import {collectTabTitles} from './model.js';
 
-let pending;
+let pending, revision = 0;
 function scheduleSnapshot() {
+  const current = ++revision;
   clearTimeout(pending);
   pending=setTimeout(async () => {
     try {
       const tabs=await chrome.tabs.query({});
+      const packet=await collectTabTitles(chrome,tabs,crypto.randomUUID());
+      if (current !== revision) return;
       await chrome.runtime.sendNativeMessage(
         'com.gernalix.fsm_resource_rescue',
-        tabTitleSnapshot(tabs,crypto.randomUUID())
+        packet
       );
     } catch (_) {
       // Missing native host is an allowed degraded mode. Never log tab titles.
@@ -25,6 +28,12 @@ chrome.tabs.onActivated.addListener(scheduleSnapshot);
 chrome.tabs.onReplaced.addListener(scheduleSnapshot);
 chrome.tabs.onAttached.addListener(scheduleSnapshot);
 chrome.tabs.onDetached.addListener(scheduleSnapshot);
+
+chrome.permissions.onAdded.addListener(scheduleSnapshot);
+chrome.permissions.onRemoved.addListener(scheduleSnapshot);
+chrome.runtime.onMessage.addListener(message => {
+  if (message === 'refresh-tab-snapshot') scheduleSnapshot();
+});
 
 // Also prime the snapshot when the extension is reloaded.
 scheduleSnapshot();

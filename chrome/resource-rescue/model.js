@@ -42,13 +42,35 @@ export async function apply(api,s,number,session,action,confirmChoice,invalidate
 }
 
 // Only the minimal display data crosses native messaging, in a bounded snapshot.
-export function tabTitleSnapshot(tabs,session) {
+export function tabTitleSnapshot(tabs,session,rendererIds) {
   const visible=tabs.filter(t=>!t.incognito);
   visible.sort((a,b)=>Number(b.active)-Number(a.active) ||
     (a.lastAccessed||0)-(b.lastAccessed||0));
   const safeTitle=t=>String(t.title||'Scheda senza titolo')
     .replace(/[\u0000-\u001f\u007f-\u009f]/g,' ').trim().slice(0,120) || 'Scheda senza titolo';
-  return {kind:'tabs',session,total:visible.length,tabs:visible.slice(0,16).map(t=>({
-    title:safeTitle(t),active:!!t.active,discarded:!!t.discarded
+  return {kind:'tabs',session,total:visible.length,tabs:visible.slice(0,rendererIds ? 128 : 16).map(t=>({
+    title:safeTitle(t),active:!!t.active,discarded:!!t.discarded,
+    ...(rendererIds ? {renderer:rendererIds.get(t.id) ?? null} : {})
   }))};
+}
+
+export async function collectTabTitles(api, tabs, session) {
+  if (!await api.permissions.contains({permissions:['webNavigation']})) {
+    return tabTitleSnapshot(tabs, session);
+  }
+  const rendererIds = new Map();
+  const candidates = tabs.filter(t => !t.incognito).sort((a,b) =>
+    Number(b.active)-Number(a.active) || (a.lastAccessed||0)-(b.lastAccessed||0)
+  ).slice(0,128);
+  for (let i=0; i<candidates.length; i+=8) {
+    await Promise.all(candidates.slice(i,i+8).map(async tab => {
+      if (tab.discarded || tab.pendingUrl) return;
+      try {
+        const frames = await api.webNavigation.getAllFrames({tabId:tab.id});
+        const frame = frames?.find(f => f.frameId===0 && f.documentLifecycle==='active');
+        if (Number.isInteger(frame?.processId) && frame.processId > 0 && frame.url === tab.url) rendererIds.set(tab.id,frame.processId);
+      } catch (_) { /* Closed, suspended or inaccessible tab. */ }
+    }));
+  }
+  return tabTitleSnapshot(tabs, session, rendererIds);
 }

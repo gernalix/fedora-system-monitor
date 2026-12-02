@@ -11,7 +11,7 @@ import time
 from math import isfinite
 
 from .pressure import sample, classify, clearly_healthy
-from .chrome_host import read_recent_tabs
+from .chrome_host import read_recent_tabs, renderer_label
 from .targets import candidates, terminate
 from .watch import session_unlocked
 
@@ -241,7 +241,7 @@ class Dialog:
         else:
             self.chrome_info.set_text(
                 f'{len(data["tabs"])}/{data["total"]} schede · dati di {data["age_seconds"]} s fa. '
-                'Non attribuibili ai singoli processi né ordinate per consumo.')
+                'Il PID indica il renderer principale al momento del campione. Le schede possono condividerlo.')
         signature=(data['observed_at_utc'],data['total']) if data is not None else None
         if signature==self.chrome_signature:
             return
@@ -257,7 +257,7 @@ class Dialog:
             title.set_tooltip_text(tab['title'])
             line.append(title)
             state='Attiva' if tab['active'] else 'Scaricata' if tab['discarded'] else 'Inattiva'
-            flag=Gtk.Label(label=state,xalign=1)
+            flag=Gtk.Label(label=' · '.join(filter(None,(state,renderer_label(tab,data)))),xalign=1)
             flag.add_css_class('dim-label')
             line.append(flag)
             row=Gtk.ListBoxRow()

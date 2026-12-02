@@ -1,4 +1,4 @@
-import {snapshot,apply,tabTitleSnapshot} from './model.js';
+import {snapshot,apply} from './model.js';
 const session=crypto.randomUUID();let current=null,invalidated=false,busy=false;
 const el=id=>document.getElementById(id);
 const status=text=>{el('status').textContent=text;};
@@ -12,6 +12,7 @@ async function refresh() {
     return li;
   }));
   el('capabilities').textContent=`Schede osservate: ${current.rows.length}. API processes esposta a questa estensione: ${typeof chrome.processes==='object'?'sì, non usata senza attribuzione verificata':'no'}. Nessun permesso processes/debugger richiesto.`;
+  el('renderer').hidden = await chrome.permissions.contains({permissions:['webNavigation']});
   status('Nuova classifica: digita un numero. L’elenco scade dopo 20 secondi.');
   const major=Number(navigator.userAgent.match(/Chrome\/(\d+)/)?.[1] || 0);
   try {
@@ -19,8 +20,7 @@ async function refresh() {
       session,processes_exposed:typeof chrome.processes==='object',
       tabs_available:typeof chrome.tabs?.query==='function',browser_major:major
     });
-    await chrome.runtime.sendNativeMessage(
-      'com.gernalix.fsm_resource_rescue',tabTitleSnapshot(tabs,session));
+    await chrome.runtime.sendMessage('refresh-tab-snapshot');
   } catch(_) {status('Elenco disponibile; host locale non connesso. Nessun dato personale inviato.');}
 
 }
@@ -44,3 +44,7 @@ el('number').addEventListener('keydown',e=>{if(e.key==='Enter')act('discard');})
 chrome.tabs.onUpdated.addListener(()=>{invalidated=true;});
 chrome.tabs.onRemoved.addListener(()=>{invalidated=true;});
 refresh().catch(e=>status(e.message));
+
+el('renderer').addEventListener('click',async () => {
+  if (await chrome.permissions.request({permissions:['webNavigation']})) await refresh();
+});
