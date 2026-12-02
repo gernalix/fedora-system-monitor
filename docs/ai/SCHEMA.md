@@ -70,3 +70,9 @@ Foreign-key cascade removes samples with scans; identity cleanup uses the
 identity/scan index. No per-metric generic records. Migration is transactional,
 with verified online pre-v6 backup and SQLite/FK checks. See
 [process history](../human/process-history.md) for semantics, retention and benchmark.
+
+## Current schema (v8)
+
+Version 7 adds indexes for current service-health lookup. Version 8 adds the
+private GNOME desktop notification history through the database migration;
+keep notification content out of receipts and fixtures containing real data.
