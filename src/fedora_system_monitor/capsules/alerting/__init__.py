@@ -155,6 +155,25 @@ def _metric_condition(metric: dict[str, Any], active_level: str, config: dict[st
             int(_nested(config, f"thresholds.temperature.{kind}_warning_duration_seconds", 300)),
         )
         return level, duration, f"{kind.upper()} temperature is {value:.1f} C"
+    if name == "fan.rpm":
+        details = metric.get("details") or {}
+        if not details.get("observed_rotating"):
+            return None
+        if not details.get("sensor_available"):
+            return "warning", 180, "previously rotating fan tachometer is unavailable"
+        cpu = details.get("cpu_temperature_c")
+        if cpu is None:
+            return None  # no evidence of thermal demand; do not clear a stall
+        warning = float(_nested(config, "thresholds.temperature.cpu_warning_c", 90))
+        critical = float(_nested(config, "thresholds.temperature.cpu_critical_c", 95))
+        hysteresis = float(_nested(config, "thresholds.temperature.recovery_hysteresis_c", 5))
+        if active_level == "critical" and value == 0 and cpu >= critical - hysteresis:
+            return "critical", 120, f"fan stopped at CPU {cpu:.1f} C"
+        if value == 0 and cpu >= critical:
+            return "critical", 120, f"fan stopped at CPU {cpu:.1f} C"
+        if value < (600 if active_level else 500) and cpu >= warning - (hysteresis if active_level else 0):
+            return "warning", 180, f"fan unusually slow ({value:g} RPM) at CPU {cpu:.1f} C"
+        return "", 0, "fan cooling condition recovered"
     if name == "sensor.alarm":
         return ("warning", 0, "hardware sensor alarm is asserted") if value > 0 else (
             "",
@@ -261,6 +280,22 @@ def evaluate_metric_alerts(
         state = get_state(state_key, {}) or {}
         active_level = str(state.get("active_level") or "")
         condition = _metric_condition(metric, active_level, config)
+        if name == "fan.rpm" and (metric.get("details") or {}).get("observed_rotating"):
+            # A suspend, reboot, skipped minute or change from missing to slow
+            # must not turn a single observation into a sustained failure.
+            details = metric["details"]
+            kind = "available" if details.get("sensor_available") else "missing"
+            try:
+                gap = (current - datetime.fromisoformat(state.get("fan_last_sample", ""))).total_seconds()
+            except (TypeError, ValueError):
+                gap = -1
+            if (not 0 <= gap <= 150 or state.get("fan_boot_id") != details.get("boot_id")
+                    or state.get("fan_kind") != kind or condition is None):
+                state.pop("breach_since", None)
+                state.pop("breach_level", None)
+            state.update(fan_last_sample=current.isoformat(), fan_boot_id=details.get("boot_id"), fan_kind=kind)
+            if condition is None:
+                set_state(state_key, state)
         if condition is None:
             continue
         desired, duration, message = condition

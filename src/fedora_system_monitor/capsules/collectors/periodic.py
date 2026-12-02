@@ -1165,6 +1165,76 @@ def collect_temperatures(scope: str, config: Mapping[str, Any], db: object) -> C
     return result
 
 
+def collect_fans(scope: str, config: Mapping[str, Any], db: object) -> CollectionResult:
+    """Observe tachometers only; never write PWM or firmware fan controls."""
+    del config
+    cadence = CADENCE_SECONDS[scope]
+    result = CollectionResult(scope)
+    root = SYS_ROOT / "class" / "hwmon"
+    saved = state_get(db, "fan.observed", {})
+    known = dict(saved) if isinstance(saved, Mapping) else {}
+    boot_id = _read(PROC_ROOT / "sys/kernel/random/boot_id").strip()
+    load_fields = _read(PROC_ROOT / "loadavg").split()
+    load = _number(load_fields[0], math.nan) if load_fields else math.nan
+    nodes = [(node, _read(node / "name").strip() or node.name) for node in sorted(root.glob("hwmon*"))]
+    cpu_temperatures = []
+    for node, chip in nodes:
+        for path in sorted(node.glob("temp*_input")):
+            index = path.name.removeprefix("temp").removesuffix("_input")
+            label = _read(node / f"temp{index}_label").strip().lower()
+            if chip not in {"k10temp", "coretemp"} and label not in {"tctl", "tdie", "cpu"}:
+                continue
+            value = _number(_read(path).strip(), math.nan) / 1000
+            if math.isfinite(value) and -20 <= value <= 150:
+                cpu_temperatures.append(value)
+    cpu = max(cpu_temperatures, default=None)
+    context = {"cpu_temperature_c": cpu, "cpu_load_1m": load if math.isfinite(load) else None,
+               "boot_id": boot_id}
+    seen: set[str] = set()
+    readable: set[str] = set()
+    for node, chip in nodes:
+        for path in sorted(node.glob("fan*_input")):
+            match = re.fullmatch(r"fan(\d+)_input", path.name)
+            if not match:
+                continue
+            index = match.group(1)
+            physical = (node / "device").resolve() if (node / "device").is_dir() else node.resolve()
+            identity = stable_hash(f"{physical}:{chip}:fan{index}", "fan")
+            device_id = f"{chip}:fan{index}@{identity}"
+            if device_id in readable:
+                continue
+            seen.add(device_id)
+            rpm = _number(_read(path).strip(), math.nan)
+            if not math.isfinite(rpm) or not 0 <= rpm <= 100000:
+                continue
+            readable.add(device_id)
+            old = known.get(device_id, {})
+            peak = max(float(old.get("observed_peak_rpm", 0)), rpm)
+            details = {**context, "chip": chip, "channel": index, "sensor_id": identity,
+                       "observed_rotating": peak > 0, "observed_peak_rpm": peak,
+                       "sensor_available": True}
+            if peak > 0:
+                known[device_id] = {"chip": chip, "channel": index, "sensor_id": identity,
+                                    "observed_peak_rpm": peak}
+            # This is context, not a rated maximum or a second thermal alert.
+            if cpu is not None and cpu >= 90 and peak >= 1000 and rpm >= 0.9 * peak:
+                details["hot_at_high_observed_speed"] = True
+            result.metrics.append(record(cadence, "temperature", "fan.rpm", rpm, "rpm", source="hwmon",
+                                         device_id=device_id, details=details))
+    # Only a previously rotating channel is expected. An unvalidated zero
+    # (e.g. the ACPI alias) remains informational and cannot raise a stall.
+    for device_id, old in sorted(known.items()):
+        if device_id in readable:
+            continue
+        details = {**context, **old, "observed_rotating": True, "sensor_available": False}
+        result.metrics.append(record(cadence, "temperature", "fan.rpm", None, "rpm", source="hwmon",
+                                     device_id=device_id, details=details, outcome="error",
+                                     error_message="fan tachometer unreadable" if device_id in seen else "fan tachometer absent"))
+    if known != saved:
+        state_set(db, "fan.observed", known)
+    return result
+
+
 def collect_processes(scope: str, config: Mapping[str, Any], db: object) -> CollectionResult:
     del db
     cadence = CADENCE_SECONDS[scope]

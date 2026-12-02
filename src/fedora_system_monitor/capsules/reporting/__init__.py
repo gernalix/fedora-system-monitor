@@ -377,7 +377,7 @@ def dashboard_report(path: str | Path) -> dict[str, Any]:
     groups = {
         "cpu": {"cpu_total_used_percent", "load_1m", "load_5m", "load_15m"},
         "ram": {"memory.used_percent", "ram_available_bytes", "swap.used_percent"},
-        "temperatures": {"temperature.cpu_c", "temperature.nvme_c", "temperature", "sensor.alarm"},
+        "temperatures": {"temperature.cpu_c", "temperature.nvme_c", "temperature", "sensor.alarm", "fan.rpm"},
         "filesystems": {"filesystem.free_percent", "filesystem.read_only"},
         "network": {"network.internet_reachable", "network.gateway_reachable", "wifi.connected", "interface_download_bytes_per_second", "interface_upload_bytes_per_second"},
         "services": {"service.active", "failed_service_count", "service.restart_count_window"},

@@ -1,4 +1,4 @@
-CADENCE.minute=CPU total,load,RAM available and used,swap,critical filesystems,essential Internet,battery,power,and monitored services
+CADENCE.minute=CPU total,load,RAM available and used,swap,critical filesystems,essential Internet,battery,power,fan tachometers,and monitored services
 CADENCE.five_minute=All relevant local mounts and inodes,Telegram cumulative free-space delta,interface counters and rates,Wi-Fi,IP,gateway,latency,Internet,temperatures,top five processes,process and zombie counts,file descriptors,failed services,and external disks
 CADENCE.fifteen_minute=Disk I/O and rates,recent kernel I/O errors,VPN,network stability,Wi-Fi disconnect count,expected mounts,and privacy-bounded copy or backup processes
 CADENCE.hourly=Software/update snapshot,DNF and Flatpak history deltas,manual metadata deltas,database and journal size,non-waking SMART summary,uptime,boot,reboot advice,and kernel comparison

@@ -44,6 +44,33 @@ Esistono inoltre timer orario, giornaliero alle 03:15 e settimanale domenica all
 04:15, con tolleranza e ritardo casuale. Le modifiche alle directory software
 sono event-driven tramite una path unit.
 
+## Monitoraggio ventole (sola lettura)
+
+Ogni minuto FSM legge i tachimetri `fan*_input` da hwmon, senza cambiare PWM,
+curve o firmware. `fedora-system-monitor metrics --name fan.rpm --limit 30`
+mostra RPM, temperatura CPU massima rilevata, load average a un minuto,
+canale fisico e picco RPM osservato. Il dashboard li include nelle temperature.
+Canali distinti possono rappresentare lo stesso motore; non si deducono né
+numero di ventole né velocità massima nominale dalle letture.
+
+Un canale viene considerato verificato solo dopo un RPM positivo. Un nuovo
+canale a zero (ad esempio ACPI) rimane informativo. Per un canale verificato:
+
+- CPU almeno 90 °C e RPM inferiori a 500 per 180 secondi: warning.
+- CPU almeno 95 °C e zero RPM per 120 secondi: critical.
+- Canale assente/non leggibile per 180 secondi: warning; RPM NULL, non zero.
+
+Le soglie termiche seguono la configurazione CPU esistente. Il recupero usa
+l'isteresi termica esistente e 600 RPM per il warning; dati termici mancanti
+non costituiscono un recupero. Salti di campionamento oltre 150 secondi,
+riavvii o passaggi da lettura assente a presente azzerano la durata pendente.
+La temperatura elevata in presenza di RPM vicini al picco *osservato* è
+contesto diagnostico; non apre un secondo allarme termico. Gli allarmi fan
+usano l'aggregazione Host/Kuma esistente. Nessun timer o dipendenza aggiuntivi.
+La retention dei campioni è quella al minuto (14 giorni nella configurazione
+attuale); non è un archivio RPM pluriennale. Il monitor non diagnostica da solo
+polvere, pasta termica o una ventola mai osservata in rotazione.
+
 ## Identità dei sensori di temperatura
 
 Chip ed etichetta possono essere uguali su più dispositivi, per esempio sui
