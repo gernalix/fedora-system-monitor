@@ -112,3 +112,12 @@ Avviare la verifica subito dopo la modifica. La stessa etichetta per lo stesso i
 Quando mancano le scansioni di un avvio, il comando di confronto sul database di produzione consulta in sola lettura fino a tre backup successivi alla finestra, entro sette giorni. Identifica ogni avvio tramite il suo boot ID e indica il file sorgente. Per un altro database si può indicare esplicitamente la directory con `--backups DIR`.
 
 La quota dell’archivio esecuzioni somma le dimensioni dei file degli eventi chiusi durante l’indicizzazione. Misura a ogni controllo i file della radice, gli eventi attivi e le directory sconosciute. Al primo accesso dopo 15 minuti, dopo il riavvio, dopo la morte di un writer sotto lock e durante il recupero rilegge le dimensioni degli eventi chiusi. Le modifiche manuali a un evento chiuso possono emergere al riconteggio. Prima di eliminare un originale per quota o troncare una cattura per una stima eccessiva, verifica i byte sul filesystem.
+
+## Procedura per agenti
+
+1. **Prepara.** Apri `AGENTS.md` e `project-capsule.yaml` nella radice; verifica con `git status --short --branch` e `git rev-parse HEAD` quale sorgente stai leggendo.
+2. **Esegui.** Per un allarme, risali da stato e timestamp al collector, intervallo e query SQLite che lo producono. Riproduci il campione con fixture per escludere cache e dati vecchi. Sul sistema conferma metrica, unità e sorgente in sola lettura. Per funzioni Chrome accerta il browser corretto e verifica il comportamento utente dopo il rilascio del componente richiesto.
+3. **Valida.** Per una modifica esegui `mv-workflow plan --base origin/<ramo-canonico>` e `mv-workflow check --mapped --base origin/<ramo-canonico>` da quel worktree. Sostituisci `<ramo-canonico>` con il ramo indicato dal progetto. Se il piano segnala un percorso senza verifica, esegui il controllo pertinente definito nella capsula e registra il motivo della scelta. Per una regressione generale usa `mv-workflow check --select test_full`.
+4. **Registra.** Registra SHA, comando, exit code e prova osservata. Usa `PASS_LOCAL` per i controlli riusciti su Fedora. Riporta a parte il riscontro operativo eventualmente richiesto e il punto esatto da cui riprendere in caso di blocco.
+
+Riferimenti locali: [`docs/ai/PROJECT.md`](PROJECT.md), [`docs/ai/SCHEMA.md`](SCHEMA.md).
