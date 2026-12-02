@@ -24,7 +24,7 @@ architecture:
     modules. Optional execution_archive owns private manifests, compressed originals and
     rebuildable FTS; resource_rescue separates pressure policy, conservative target identity,
     dialog and explicitly confirmed app/Chrome actions. The existing collector owns the
-    database and recovery paths. The opt-in read receipt timer and service track a specific
+    database and recovery paths, including private desktop notification history. The opt-in read receipt timer and service track a specific
     outgoing Telegram message with separate state and fixtures.
   entrypoints:
   - src/fedora_system_monitor/app.py
@@ -56,7 +56,7 @@ dependencies:
 - name: Uptime Kuma Push Monitor
   purpose: Receive category health transitions and bounded heartbeats.
 data:
-  schema: Local SQLite schema v2 with WAL, UTC and Europe/Copenhagen timestamps, bounded
+  schema: Local SQLite schema v8 with WAL, UTC and Europe/Copenhagen timestamps, bounded
     event and metric retention, and transactional writes; canonical file is /var/lib/fedora-system-monitor/monitor.sqlite3.
     Process-history samples use the existing monitoring schema. Optional execution-archive
     content lives separately in private user manifests/Zstandard originals and a rebuildable
@@ -230,7 +230,7 @@ references:
   megavault: /home/daniele/MegaVault/megavault.sqlite
   c2: Historical-only reference; no dispatch or lifecycle writes.
 freshness:
-  reviewed_commit: 6aba80a84c50497c5d1e73dbf2f4a1f3dd0510bd
+  reviewed_commit: 9153c09ceb63034210388ce859db1cf14016b90d
   watch_paths:
   - src
   - tests
@@ -253,6 +253,8 @@ validation_hooks:
   cwd: .
   safe: true
 change_verification:
+- paths: ["docs/ai/OPERATIONS.md", "docs/ai/PROJECT.md", "docs/ai/SCHEMA.md"]
+  commands: [lint]
 - paths:
   - src/*
   - tests/*
