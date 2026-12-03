@@ -10,7 +10,7 @@ from pathlib import Path
 from . import unit_repairs
 from ..config import DEFAULT_CONFIG
 from ..resource_rescue.pressure import fields
-from .common import external
+from .common import external, operator_external, operator_identity
 from .model import CollectionResult, record
 from .periodic import _parse_systemctl_show
 
@@ -195,14 +195,18 @@ def observe_running_services(config, findings, samples, journal):
         activity = journal.get(unit, {})
         if name.endswith(".service") and not any(activity.get(k) for k in ("failed_runs", "starts", "restarts")):
             managers[manager].append(name)
+    operator_manager = f"user:{operator_identity(config)[2]}"
     for manager, names in managers.items():
         command = ["systemctl"]
-        if manager.startswith("user:") and manager[5:].isdecimal():
+        query = external
+        if manager == operator_manager:
+            # The direct session bus avoids a systemd-run helper for the local operator.
+            command.append("--user")
+            query = operator_external
+        elif manager.startswith("user:"):
             command.extend(["--user", f"--machine={manager[5:]}@.host"])
-        elif manager != "system":
-            continue
         command.extend(["show", "--property=Id,Type,ActiveState,SubState,Result,MainPID,InvocationID", "--", *names])
-        result = external(config, command, timeout=3)
+        result = query(config, command, timeout=3)
         if not result.ok:
             continue
         for row in _parse_systemctl_show(result.stdout):

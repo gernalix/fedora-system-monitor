@@ -28,11 +28,10 @@ def ledger():
         db.execute("""CREATE TABLE IF NOT EXISTS pending (
             token TEXT PRIMARY KEY, deadline REAL NOT NULL, baseline TEXT NOT NULL)""")
         db.execute("CREATE INDEX IF NOT EXISTS pending_deadline ON pending(deadline)")
-        stale = db.execute("SELECT token,baseline FROM pending WHERE deadline<?", (time.time(),)).fetchall()
+        now = time.time()
+        stale = db.execute("SELECT token,baseline FROM pending WHERE deadline<?", (now,)).fetchall()
         for row in stale:
-            result = dict(status="VERIFICA_INTERROTTA", functional_status="NON_MISURATO",
-                          before=json.loads(row["baseline"]), ended=triage.iso(time.time()), exit_code=2)
-            record_result(db, row["token"], result)
+            record_result(db, row["token"], interrupted(row["baseline"], now))
         db.commit()
         yield db
 
@@ -41,12 +40,28 @@ def source(args):
     return str(Path(args.db).resolve())
 
 
+def interrupted(baseline, now):
+    return dict(status="VERIFICA_INTERROTTA", functional_status="NON_MISURATO",
+                before=json.loads(baseline), ended=triage.iso(now), exit_code=2)
+
+
 def latest(args, item, token=None):
-    with ledger() as db:
-        row = db.execute("""SELECT * FROM checks WHERE source=? AND case_id=? AND opened=?
-            AND (? IS NULL OR token=?) ORDER BY rowid DESC LIMIT 1""",
+    path = triage.receipt_path("", "").parent / "interventions.sqlite3"
+    if not path.is_file():
+        return None
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)) as db:
+        db.row_factory = sqlite3.Row
+        row = db.execute("""SELECT checks.*, pending.deadline, pending.baseline
+            FROM checks LEFT JOIN pending USING (token)
+            WHERE source=? AND case_id=? AND opened=? AND (? IS NULL OR checks.token=?)
+            ORDER BY checks.rowid DESC LIMIT 1""",
             (source(args), item["id"], item["opened"], token, token)).fetchone()
-    return summary(row) if row else None
+    if row is None:
+        return None
+    now = time.time()
+    if row["result"] is None and row["deadline"] is not None and row["deadline"] < now:
+        return dict(intervention=row["label"], token=row["token"], **interrupted(row["baseline"], now))
+    return summary(row)
 
 
 def summary(row):

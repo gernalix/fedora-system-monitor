@@ -40,6 +40,23 @@ class FollowupTests(unittest.TestCase):
         self.item = dict(id=1, unit="system:a.service", metric="io_ops_min", opened="a",
                          seen="b", value=9, threshold=6)
 
+    def test_latest_missing_ledger_does_not_create_state(self):
+        self.assertIsNone(follow.latest(self.args, self.item))
+        self.assertEqual(list(self.folder.iterdir()), [])
+
+    def test_latest_reports_expired_pending_without_writes(self):
+        self.args.background = True
+        with patch.object(follow.subprocess, "run"):
+            pending, _ = follow.verify(self.args, self.item, lambda: self.fail("foreground"))
+        with follow.ledger() as db:
+            db.execute("UPDATE pending SET deadline=0")
+        path = follow.triage.receipt_path("", "").parent / "interventions.sqlite3"
+        before = path.read_bytes()
+        receipt = follow.latest(self.args, self.item, pending["token"])
+        self.assertEqual((receipt["status"], receipt["exit_code"]), ("VERIFICA_INTERROTTA", 2))
+        self.assertEqual(receipt["before"]["value"], self.item["value"])
+        self.assertEqual(path.read_bytes(), before)
+
     def test_separate_receipts_and_repeat(self):
         def check():
             return {"status":"SOTTO_SOGLIA", "probe":None}, 0

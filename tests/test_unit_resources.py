@@ -140,15 +140,33 @@ class UnitResources(unittest.TestCase):
         response = "\n\n".join([running, running.replace("web.service", "job.service").replace("notify", "oneshot"),
                                 running.replace("web.service", "dead.service").replace("MainPID=42", "MainPID=0"),
                                 running.replace("web.service", "invalid.service").replace("a"*32, "bad")])
-        with patch.object(scanner, "external", return_value=SimpleNamespace(ok=True, stdout=response)) as query:
+        with patch.object(scanner, "operator_identity", return_value=("operator", Path("/home/operator"), 1000)), \
+             patch.object(scanner, "operator_external",
+                          return_value=SimpleNamespace(ok=True, stdout=response)) as query, \
+             patch.object(scanner, "external") as machine:
             scanner.observe_running_services({}, findings, samples, journal)
+            machine.assert_not_called()
         command = query.call_args.args[1]
-        self.assertIn("--machine=1000@.host", command)
+        self.assertEqual(command[:3], ["systemctl", "--user", "show"])
         self.assertEqual(command[command.index("--")+1:], names[:4])
         self.assertEqual([unit for unit, s in samples.items() if s.get("running_invocation")], [self.unit])
-        with patch.object(scanner, "external") as query:
+        with patch.object(scanner, "external") as machine, patch.object(scanner, "operator_external") as query:
             scanner.observe_running_services({}, {}, samples, {})
+            machine.assert_not_called()
             query.assert_not_called()
+
+    def test_probe_preserves_other_user_and_system_routing(self):
+        names = ("system:web.service", "user:1001:web.service")
+        samples = {unit: {} for unit in names}
+        findings = {unit: {"failed_runs": {"open": True}} for unit in names}
+        response = SimpleNamespace(ok=False)
+        with patch.object(scanner, "operator_identity", return_value=("operator", Path("/home/operator"), 1000)), \
+             patch.object(scanner, "external", return_value=response) as query:
+            scanner.observe_running_services({}, findings, samples, {})
+        commands = [call.args[1] for call in query.call_args_list]
+        self.assertEqual(commands[0][:2], ["systemctl", "show"])
+        self.assertEqual(commands[1][:4], ["systemctl", "--user", "--machine=1001@.host", "show"])
+        self.assertTrue(all(not sample for sample in samples.values()))
 
     def test_repeating_failed_jobs_recover_only_after_observed_starts(self):
         state = {}
