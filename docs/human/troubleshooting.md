@@ -46,8 +46,11 @@ Verificare prima la condizione reale, poi risolvere una chiave specifica:
 sudo fedora-system-monitor alerts --resolve 'chiave-alert'
 ```
 
-La riga storica non viene eliminata. Il collector successivo invia lo stato
-aggregato corrente a Kuma.
+La riga storica viene conservata. Il collector delle risorse azzera il
+conteggio precedente quando trova una chiusura registrata dopo l’ultima
+osservazione dell’avviso. Nuove misure possono riaprire l’avviso secondo le
+soglie e le finestre ordinarie. Kuma riceve lo stato aggregato al ciclo
+successivo.
 
 ## Kuma
 

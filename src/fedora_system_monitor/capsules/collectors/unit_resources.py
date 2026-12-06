@@ -341,18 +341,39 @@ def assess(config, previous, samples, journal, *, boot, now, wall, skipped):
     return result, {"boot": boot, "mono": now, "wall": wall, "samples": samples, "findings": findings}
 
 
+def reconcile_findings(previous, db):
+    """Apply committed opens and closes without losing newer uncommitted evidence."""
+    findings = previous.setdefault("findings", {})
+    active = set()
+    for row in db.query("SELECT device_id,name FROM alerts WHERE status='active' AND source='unit_resource_scanner'"):
+        key = row["name"].removeprefix("service.resource.")
+        if key in LIMITS:
+            pair = (row["device_id"], key)
+            active.add(pair)
+            findings.setdefault(pair[0], {}).setdefault(pair[1], {})["open"] = True
+
+    for unit, metrics in findings.items():
+        for key, finding in list(metrics.items()):
+            if not finding.get("open") or (unit, key) in active:
+                continue
+            rows = db.query(
+                """SELECT unixepoch(recovered_at_utc) AS recovered_epoch FROM alerts
+                   WHERE alert_key=? AND source='unit_resource_scanner' AND status='recovered'
+                   ORDER BY id DESC LIMIT 1""",
+                (f"service.resource.{key}:{unit}",),
+            )
+            recovered = rows[0]["recovered_epoch"] if rows else None
+            if recovered is not None and recovered >= int(finding.get("seen", previous.get("wall", 0))):
+                del metrics[key]
+    return findings
+
+
 def collect_unit_resources(scope, config, db):
     boot = BOOT.read_text().strip()
     now = time.clock_gettime(time.CLOCK_BOOTTIME)
     wall = time.time()
     previous = db.get_state(STATE, {}, namespace="collector")
-    # Reconcile with durable alerts if a prior worker exited between writing
-    # its delta state and committing the alert transition.
-    prior_findings = previous.setdefault("findings", {})
-    for row in db.query("SELECT device_id,name FROM alerts WHERE status='active' AND source='unit_resource_scanner'"):
-        key = row["name"].removeprefix("service.resource.")
-        if key in LIMITS:
-            prior_findings.setdefault(row["device_id"], {}).setdefault(key, {})["open"] = True
+    prior_findings = reconcile_findings(previous, db)
     samples, skipped = read_cgroups()
     elapsed = now - previous.get("mono", now)
     since = previous.get("wall", wall)

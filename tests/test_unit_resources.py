@@ -2,7 +2,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from types import SimpleNamespace
 
 from fedora_system_monitor.capsules.collectors import _COLLECTORS, unit_resources as scanner
@@ -25,6 +25,32 @@ class UnitResources(unittest.TestCase):
             rows = [m for m in result.metrics if m["name"] == "service.resource.cpu_percent"]
             results.append([m["details"]["active"] for m in rows])
         self.assertEqual(results, [[], [], [], [True], [True], [False]])
+
+    def test_reconciles_a_durable_close_before_assessing_the_next_completion(self):
+        metric = "completed_cpu_seconds"
+        state = {}
+        for minute, value in enumerate((None, 350, 350)):
+            journal = {self.unit: {metric: value}} if value is not None else {}
+            _, state = self.scan(state, minute, 0, journal=journal)
+        self.assertTrue(state["findings"][self.unit][metric]["open"])
+
+        db = Mock()
+        db.query.side_effect = [[], [{"recovered_epoch": 1140}]]
+        scanner.reconcile_findings(state, db)
+        result, state = self.scan(state, 3, 0, journal={self.unit: {metric: 53.13}})
+        self.assertFalse(any(row["name"] == "service.resource." + metric for row in result.metrics))
+        _, state = self.scan(state, 4, 0, journal={self.unit: {metric: 350}})
+        result, _ = self.scan(state, 5, 0, journal={self.unit: {metric: 350}})
+        self.assertTrue(any(row["name"] == "service.resource." + metric
+                            and row["details"]["active"] for row in result.metrics))
+
+    def test_prior_recovery_does_not_discard_newer_open_evidence(self):
+        metric = "completed_cpu_seconds"
+        state = {"wall": 1200, "findings": {self.unit: {metric: {"open": True, "seen": 1200}}}}
+        db = Mock()
+        db.query.side_effect = [[], [{"recovered_epoch": 1190}]]
+        scanner.reconcile_findings(state, db)
+        self.assertTrue(state["findings"][self.unit][metric]["open"])
 
     def test_restart_gap_and_missing_journal(self):
         _, state = self.scan({}, 0, 0)
