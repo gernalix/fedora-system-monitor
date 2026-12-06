@@ -200,6 +200,8 @@ def _metric_condition(metric: dict[str, Any], active_level: str, config: dict[st
     if name == "service.active":
         details = metric.get("details") or {}
         failed = details.get("active_state") == "failed" or details.get("result") == "failed"
+        if details.get("running_oneshot") and not failed:
+            return None
         importance = details.get("importance", "secondary")
         if value:
             return "", 0, "service recovered"

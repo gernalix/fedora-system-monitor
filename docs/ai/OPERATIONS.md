@@ -30,6 +30,7 @@ THRESHOLD.network=Wi-Fi down 120 seconds,Internet down 180 seconds,three disconn
 THRESHOLD.services=Three restarts within 15 minutes indicates restart loop
 ALERT.cooldown=Unchanged active alerts are not re-notified and default reminders are bounded to six hours
 ALERT.recovery=Crossing hysteresis or receiving a native recovery closes the active alert and sends one recovery
+ALERT.running_oneshot=A oneshot observed during activation leaves its service.active alert unchanged until a later sample establishes the outcome.
 ALERT.aggregate=Each Kuma category receives one health status summarizing all active category alerts
 TELEGRAM.delta=Send one concise message per filesystem when absolute free-space change from the last delivered baseline is at least 1GiB;smaller changes remain cumulative
 TELEGRAM.reference=First observation initializes silently;delivery or shared-policy suppression advances baseline;failed delivery preserves baseline for retry; suppression is not reported as delivery

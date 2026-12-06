@@ -219,6 +219,34 @@ class AlertingTests(unittest.TestCase):
         signals = evaluate_metric_alerts([metric], self.config, self.get, self.set)
         self.assertEqual(signals[0].severity, "critical")
 
+    def test_running_oneshot_preserves_failure_until_completion(self) -> None:
+        metric = {
+            "category": "service",
+            "name": "service.active",
+            "value": 0,
+            "unit": "boolean",
+            "device_id": "user:snapshot-health.service",
+            "source": "systemd",
+            "details": {"type": "oneshot", "active_state": "failed", "result": "exit-code"},
+        }
+        failure, = evaluate_metric_alerts([metric], self.config, self.get, self.set)
+        self.assertTrue(failure.active)
+        running = metric | {"details": metric["details"] | {
+            "active_state": "activating", "sub_state": "start",
+            "result": "success", "running_oneshot": True,
+        }}
+        self.assertEqual(evaluate_metric_alerts([running], self.config, self.get, self.set), [])
+        self.assertEqual(self.state[f"alert-condition:{failure.key}"]["active_level"], "warning")
+        repeated_failure, = evaluate_metric_alerts([metric], self.config, self.get, self.set)
+        self.assertTrue(repeated_failure.active)
+        completed = metric | {"details": metric["details"] | {
+            "active_state": "inactive", "sub_state": "dead",
+            "result": "success", "successful_inactive_oneshot": True,
+        }}
+        recovery, = evaluate_metric_alerts([completed], self.config, self.get, self.set)
+        self.assertFalse(recovery.active)
+        self.assertEqual(recovery.key, failure.key)
+
     def test_event_signal_preserves_original_timestamp(self) -> None:
         signals = evaluate_event_alerts(
             [{"name": "disk_io_error", "category": "storage", "severity": "critical", "timestamp_utc": "2026-07-09T10:00:00Z"}]
