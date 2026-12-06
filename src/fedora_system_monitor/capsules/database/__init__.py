@@ -8,8 +8,8 @@ uses no third-party packages and never interpolates caller values into SQL.
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Iterable, Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
@@ -1380,7 +1380,10 @@ class Database(AlertStorageMixin, RetentionStorageMixin):
                 f"ON periodic_metrics(name, device_id) WHERE {DAILY_OTHER_SERIES}"
             )
 
-    def backup(self, destination: str | Path) -> Path:
+    def backup(
+        self, destination: str | Path,
+        *, observe_phase: Callable[[str], AbstractContextManager[None]] | None = None,
+    ) -> Path:
         """Create a consistent online SQLite backup and return its path."""
 
         target_path = Path(destination)
@@ -1389,11 +1392,13 @@ class Database(AlertStorageMixin, RetentionStorageMixin):
         target_path.parent.mkdir(parents=True, exist_ok=True)
         target = sqlite3.connect(str(target_path), isolation_level=None)
         try:
-            with self._connection() as source:
-                source.backup(target)
-            result = target.execute("PRAGMA integrity_check").fetchone()[0]
-            if result != "ok":
-                raise StorageError(f"backup integrity check failed: {result}")
+            with observe_phase("backup_copy") if observe_phase else nullcontext():
+                with self._connection() as source:
+                    source.backup(target)
+            with observe_phase("backup_integrity") if observe_phase else nullcontext():
+                result = target.execute("PRAGMA integrity_check").fetchone()[0]
+                if result != "ok":
+                    raise StorageError(f"backup integrity check failed: {result}")
         finally:
             target.close()
         try:

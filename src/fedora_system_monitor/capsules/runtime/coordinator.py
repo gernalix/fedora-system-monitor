@@ -11,6 +11,7 @@ import sys
 import tempfile
 import threading
 import time
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterable
@@ -59,6 +60,7 @@ from fedora_system_monitor.capsules.prompt_history_freshness import (
     MONITOR_SPEC as PROMPT_HISTORY_FRESHNESS_MONITOR,
     prompt_history_freshness,
 )
+from fedora_system_monitor.capsules.resource_rescue.pressure import fields
 from fedora_system_monitor.capsules.service_health import send_service_heartbeats, service_monitor_specs
 from fedora_system_monitor.capsules.prometheus import exposition as prometheus_exposition, serve as serve_prometheus
 from fedora_system_monitor.capsules.reporting import (
@@ -528,11 +530,46 @@ def _derived_recoveries(
     return recoveries
 
 
+def _daily_cgroup_memory() -> dict[str, int]:
+    try:
+        relative = next(
+            Path(line[3:]) for line in Path("/proc/self/cgroup").read_text().splitlines()
+            if line.startswith("0::")
+        )
+        if (not relative.is_absolute() or ".." in relative.parts
+                or relative.name != "fedora-system-monitor-collect@daily.service"):
+            return {}
+        directory = Path("/sys/fs/cgroup") / relative.relative_to("/")
+        stats = fields(directory / "memory.stat")
+        values = {f"{key}_bytes": int(stats[key]) for key in ("anon", "file", "kernel") if key in stats}
+        for key in ("current", "peak"):
+            values[f"{key}_bytes"] = int((directory / f"memory.{key}").read_text())
+        return values
+    except (OSError, StopIteration, ValueError):
+        return {}
+
+
+@contextmanager
+def _record_daily_phase(phases: list[dict[str, Any]], name: str):
+    started = time.monotonic()
+    cpu_started = time.process_time()
+    before = _daily_cgroup_memory()
+    try:
+        yield
+    finally:
+        wall_ms = round((time.monotonic() - started) * 1000)
+        worker_cpu_ms = round((time.process_time() - cpu_started) * 1000)
+        phases.append({"phase": name, "wall_ms": wall_ms, "worker_cpu_ms": worker_cpu_ms,
+                       "memory_before": before, "memory_after": _daily_cgroup_memory()})
+
+
 def _maintenance_daily(config: dict[str, Any], db: Database) -> dict[str, Any]:
     timezone_name = str(config["monitor"].get("timezone", "Europe/Copenhagen"))
     zone = ZoneInfo(timezone_name)
     now_local = datetime.now(zone)
-    summary = build_daily_summary(db.path, day=now_local.date().isoformat(), timezone_name=timezone_name)
+    phases: list[dict[str, Any]] = []
+    with _record_daily_phase(phases, "summary"):
+        summary = build_daily_summary(db.path, day=now_local.date().isoformat(), timezone_name=timezone_name)
     start_local = datetime.combine(now_local.date(), datetime.min.time(), tzinfo=zone)
     end_local = datetime.combine(now_local.date() + timedelta(days=1), datetime.min.time(), tzinfo=zone)
     db.insert_summary(
@@ -545,21 +582,22 @@ def _maintenance_daily(config: dict[str, Any], db: Database) -> dict[str, Any]:
 
     backup_directory = Path(config["monitor"]["backup_directory"])
     backup_path = backup_directory / f"monitor-{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}.sqlite3"
-    db.backup(backup_path)
+    db.backup(backup_path, observe_phase=lambda name: _record_daily_phase(phases, name))
     retention = config["retention"]
-    retention_result = db.apply_retention(
-        metric_days_by_cadence={
-            60: retention["minute_days"],
-            300: retention["five_minute_days"],
-            900: retention["fifteen_minute_days"],
-            3600: retention["hourly_days"],
-            86400: retention["daily_days"],
-        },
-        event_days=retention["general_event_days"],
-        hardware_event_days=retention["hardware_event_days"],
-        alert_days=retention["alert_days"],
-        inventory_daily_days=retention["inventory_daily_days"],
-    )
+    with _record_daily_phase(phases, "retention"):
+        retention_result = db.apply_retention(
+            metric_days_by_cadence={
+                60: retention["minute_days"],
+                300: retention["five_minute_days"],
+                900: retention["fifteen_minute_days"],
+                3600: retention["hourly_days"],
+                86400: retention["daily_days"],
+            },
+            event_days=retention["general_event_days"],
+            hardware_event_days=retention["hardware_event_days"],
+            alert_days=retention["alert_days"],
+            inventory_daily_days=retention["inventory_daily_days"],
+        )
     pruned = _prune_backups(
         backup_directory,
         int(retention["backup_daily_count"]),
@@ -568,13 +606,17 @@ def _maintenance_daily(config: dict[str, Any], db: Database) -> dict[str, Any]:
     )
     # Keep first-time index construction off the login/minute collector path.
     # The regular independent, integrity-checked backup above precedes the DDL.
-    db.ensure_daily_summary_index()
+    with _record_daily_phase(phases, "summary_index"):
+        db.ensure_daily_summary_index()
+    with _record_daily_phase(phases, "live_integrity"):
+        check = db.db_check()
     return {
         "summary": summary,
         "backup": backup_path.name,
         "backup_pruned": pruned,
         "retention": retention_result,
-        "db_check": db.db_check(),
+        "db_check": check,
+        "resource_phases": phases,
     }
 
 

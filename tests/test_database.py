@@ -732,7 +732,17 @@ class DatabaseTests(unittest.TestCase):
         )
         self.assertEqual(self.db.latest_summary()["summary"]["alerts"], 0)
         backup_path = Path(self.temporary_directory.name) / "backups" / "monitor.sqlite3"
-        self.assertEqual(self.db.backup(backup_path), backup_path)
+        from contextlib import contextmanager
+
+        phases = []
+
+        @contextmanager
+        def observe(name):
+            phases.append(name)
+            yield
+
+        self.assertEqual(self.db.backup(backup_path, observe_phase=observe), backup_path)
+        self.assertEqual(phases, ["backup_copy", "backup_integrity"])
         backup = Database(backup_path, initialize=False)
         try:
             self.assertEqual(backup.integrity_check(), ["ok"])

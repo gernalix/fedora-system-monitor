@@ -104,8 +104,9 @@ class AppTests(unittest.TestCase):
     def test_daily_worker_receipt_preserves_full_result_and_diagnostics(self) -> None:
         summary = {"day": "2026-11-27", "health": "attention", "active_alerts": 2,
                    "current": [{"device_id": "fixture"}], "event_counts": [{"count": 42}]}
+        phases = [{"phase": "backup_copy", "wall_ms": 24, "memory_before": {}, "memory_after": {}}]
         stored = {"scope": "daily", "outcome": "partial", "errors": ["fixture"],
-                  "maintenance": {"summary": summary, "db_check": {"ok": True}}}
+                  "maintenance": {"summary": summary, "db_check": {"ok": True}, "resource_phases": phases}}
         with tempfile.TemporaryDirectory() as temp:
             for compact in (False, True):
                 output = io.StringIO()
@@ -122,6 +123,7 @@ class AppTests(unittest.TestCase):
                         "current_series": 1, "event_groups": 1})
                     self.assertEqual(result["errors"], ["fixture"])
                     self.assertEqual(result["maintenance"]["db_check"], {"ok": True})
+                    self.assertEqual(result["maintenance"]["resource_phases"], phases)
                 else:
                     self.assertEqual(result, stored)
         self.assertEqual(summary["current"], [{"device_id": "fixture"}])
