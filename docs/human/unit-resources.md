@@ -218,7 +218,9 @@ file, lo swap, la RAM disponibile sull’host e la percentuale di stallo complet
 per memoria (PSI a 60 secondi). Shmem, file attivi/inattivi e pagine sporche
 sono dettagli della contabilità del kernel e possono sovrapporsi.
 Le due classifiche raggruppano per eseguibile la memoria residente (PSS) e
-quella in swap (SwapPss), ripartendo le pagine condivise. Riguardano i PID
-diretti leggibili. Il comando indica copertura e costo della misura, limitata a
-256 PID e con un budget di un secondo per avviare le letture. La raccolta
-periodica continua a usare i soli contatori del cgroup.
+quella in swap (SwapPss), ripartendo le pagine condivise. Includono i PID
+leggibili del cgroup e dei sottogruppi delegati. Il campo `by_process_pss`
+elenca i cinque PID con più PSS nella misura. Il comando indica copertura e
+costo della misura, limitata a 256 sottogruppi e 256 tentativi di lettura dei
+PID, con un budget di un secondo per avviare le letture. La raccolta periodica
+continua a usare i soli contatori del cgroup.

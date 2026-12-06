@@ -1,5 +1,6 @@
-"""On-demand explanation of a cgroup memory charge and its direct members."""
+"""On-demand explanation of a cgroup memory charge and its members."""
 from collections import defaultdict
+from itertools import islice
 from pathlib import Path
 import time
 
@@ -27,29 +28,47 @@ def memory_report(unit, *, proc=Path("/proc")):
         pass
 
     totals = defaultdict(lambda: [0, 0, 0])
-    pids = (directory / "cgroup.procs").read_text().split()
-    attempted = measured = 0
-    for pid in pids[:256]:
-        if time.monotonic() - start > 1:
+    direct = (directory / "cgroup.procs").read_text().split()
+    measured_pids = set()
+    processes = []
+    attempted = 0
+
+    for member_group, _, _ in islice(directory.walk(follow_symlinks=False), 256):
+        if attempted >= 256 or time.monotonic() - start > 1:
             break
-        attempted += 1
-        member = proc / pid
-        try:
-            identity = (member / "stat").read_text().rsplit(")", 1)[1].split()[19]
-            name = (member / "exe").readlink().name
-            rollup = fields(member / "smaps_rollup")
-            if "0::" + group not in (member / "cgroup").read_text().splitlines():
+        if member_group == directory:
+            pids, expected_group = direct, group
+        else:
+            try:
+                pids = (member_group / "cgroup.procs").read_text().split()
+            except OSError:
                 continue
-            if (member / "stat").read_text().rsplit(")", 1)[1].split()[19] != identity:
+            expected_group = f"{group}/{member_group.relative_to(directory)}"
+        for pid in pids:
+            if attempted >= 256 or time.monotonic() - start > 1:
+                break
+            if pid in measured_pids:
                 continue
-            pss, swap_pss = rollup["Pss"], rollup["SwapPss"]
-        except (OSError, ValueError, IndexError, KeyError):
-            continue
-        row = totals[name]
-        row[0] += 1
-        row[1] += pss
-        row[2] += swap_pss
-        measured += 1
+            attempted += 1
+            member = proc / pid
+            try:
+                identity = (member / "stat").read_text().rsplit(")", 1)[1].split()[19]
+                name = (member / "exe").readlink().name
+                rollup = fields(member / "smaps_rollup")
+                if "0::" + expected_group not in (member / "cgroup").read_text().splitlines():
+                    continue
+                if (member / "stat").read_text().rsplit(")", 1)[1].split()[19] != identity:
+                    continue
+                pss, swap_pss = rollup["Pss"], rollup["SwapPss"]
+            except (OSError, ValueError, IndexError, KeyError):
+                continue
+            measured_pids.add(pid)
+            row = totals[name]
+            row[0] += 1
+            row[1] += pss
+            row[2] += swap_pss
+            processes.append((pss, int(pid), name))
+
     if directory.stat().st_ino != inode:
         raise ValueError("Cgroup ricreato durante la misura")
 
@@ -66,6 +85,8 @@ def memory_report(unit, *, proc=Path("/proc")):
                 host_available_mib=available,
                 host_memory_full_avg60=psi(proc / "pressure/memory").get("full_avg60"),
                 group_memory_full_avg60=psi(directory / "memory.pressure").get("full_avg60"),
-                direct_pids=len(pids), attempted=attempted, measured=measured,
+                direct_pids=len(direct), attempted=attempted, measured=len(processes),
                 by_resident_pss=ranking(1), by_swap_pss=ranking(2),
+                by_process_pss=[dict(pid=pid, name=name, pss_mib=round(pss/1024, 1))
+                                for pss, pid, name in sorted(processes, reverse=True)[:5]],
                 elapsed=round(time.monotonic()-start, 3), observer_cpu=round(time.process_time()-cpu, 4))
