@@ -8,6 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 from unittest.mock import patch
+from urllib.error import HTTPError
 
 from fedora_system_monitor.capsules.alerting import AlertSignal
 from fedora_system_monitor.capsules.database import Database
@@ -18,6 +19,7 @@ from fedora_system_monitor.capsules.notifications import (
     notify_filesystem_free_changes,
     notify_signals,
     send_category_heartbeat,
+    send_named_heartbeat,
     send_telegram_message,
 )
 
@@ -180,6 +182,17 @@ class NotificationTests(unittest.TestCase):
             result = notify_signals([signal], config)[0]
             self.assertTrue(result.delivered)
             self.assertNotIn(secret, repr(result))
+
+    def test_http_rejection_reports_status_without_exposing_endpoint(self) -> None:
+        token = "fixture-secret"
+        url = f"https://example.test/api/push/{token}"
+        error = HTTPError(url, 429, f"Rejected {token}", None, None)
+        with patch("fedora_system_monitor.capsules.notifications._load_endpoints", return_value={"service_example": url}), \
+                patch("urllib.request.urlopen", side_effect=error):
+            result = send_named_heartbeat({}, "service_example", healthy=False, message="test")
+        self.assertFalse(result.delivered)
+        self.assertEqual(result.status, "HTTP 429")
+        self.assertNotIn(token, repr(result))
 
     @patch("fedora_system_monitor.capsules.notifications._push", return_value=(True, "delivered"))
     def test_unhealthy_category_heartbeat_does_not_claim_recovery(self, mocked) -> None:

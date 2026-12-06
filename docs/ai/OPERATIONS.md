@@ -44,6 +44,7 @@ KUMA.system=Fedora Host monitor ID 39 at 180 second heartbeat
 KUMA.storage=Fedora Storage monitor ID 40 at 480 second heartbeat
 KUMA.network=Fedora Network monitor ID 41 at 180 second heartbeat
 KUMA.services=Fedora Services monitor ID 42 at 180 second heartbeat
+KUMA.http_rejection=Push delivery failures retain the numeric HTTP status in the collector result. URL, response body and push token stay private.
 KUMA.software=Fedora Software monitor ID 43 at 5400 second heartbeat
 KUMA.mapping=memory,temperature,CPU,kernel,OOM,and lifecycle map to system
 KUMA.mapping=filesystem,SMART,I/O,read-only,mount,USB,and external device alerts map to storage

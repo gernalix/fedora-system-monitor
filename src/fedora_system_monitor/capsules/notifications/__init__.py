@@ -7,6 +7,7 @@ import base64
 import importlib.util
 import json
 import tomllib
+import urllib.error
 import urllib.parse
 import urllib.request
 from contextlib import contextmanager
@@ -171,6 +172,9 @@ def _push(url: str, *, up: bool, message: str, ping_ms: int | None, timeout: flo
         with urllib.request.urlopen(request, timeout=timeout) as response:
             delivered = 200 <= response.status < 300
             return delivered, "delivered" if delivered else f"HTTP {response.status}"
+    except urllib.error.HTTPError as error:
+        error.close()
+        return False, f"HTTP {error.code}"
     except Exception as exc:  # URL and token must never escape through exception text.
         return False, exc.__class__.__name__
 
