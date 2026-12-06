@@ -233,7 +233,10 @@ class UnitResources(unittest.TestCase):
                           stdout="\n".join(map(json.dumps, (event, untrusted, {**event, "MESSAGE_ID": scanner.FAILED}))))) as call:
             counters = scanner.journal_window({}, 1000, 1060)[self.unit]
             self.assertEqual((counters["restarts"], counters["failed_runs"]), (1, 1))
-            self.assertIn("--lines=4097", call.call_args.args[1])
+            command = call.call_args.args[1]
+            for option in ("--since=@1000.000000", "--until=@1060.000000",
+                           "--reverse", "--lines=4097"):
+                self.assertIn(option, command)
 
 
 class RepairRouting(unittest.TestCase):

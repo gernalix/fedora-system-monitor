@@ -128,9 +128,12 @@ def _usage_counter(event, field):
 
 def journal_window(config, since, until):
     fields = "MESSAGE_ID,UNIT,USER_UNIT,_UID,_PID,_SYSTEMD_USER_UNIT,CPU_USAGE_NSEC,MEMORY_PEAK"
+    # On Fedora's journalctl 262, walking forward with both time bounds
+    # can return an empty result even when the interval contains matches.
+    # Accounting only adds counts and CPU time or takes the maximum peak.
     cmd = ["journalctl", "-b", "--no-pager", "-q", "-o", "json",
            f"--output-fields={fields}", f"--since=@{since:.6f}", f"--until=@{until:.6f}",
-           "--lines=4097", "_COMM=systemd", f"MESSAGE_ID={USAGE}", f"MESSAGE_ID={RESTART}",
+           "--reverse", "--lines=4097", "_COMM=systemd", f"MESSAGE_ID={USAGE}", f"MESSAGE_ID={RESTART}",
            f"MESSAGE_ID={STARTED}", f"MESSAGE_ID={FAILED}"]
     result = external(config, cmd, timeout=5, max_output=4_000_000)
     lines = result.stdout.splitlines()
