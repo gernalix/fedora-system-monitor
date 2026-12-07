@@ -1,0 +1,68 @@
+{
+  "cpu_frequency": [
+    {"id": "fan_cpu_total_percent", "promql": "100 * (1 - avg(rate(node_cpu_seconds_total{job=\"node\",mode=\"idle\"}[5m])))", "unit": "percent", "optional": true},
+    {"id": "fan_cpu_frequency_per_core_hz", "promql": "node_cpu_scaling_frequency_hertz{job=\"node\"}", "unit": "hertz", "optional": true},
+    {"id": "fan_cpu_frequency_average_hz", "promql": "avg(node_cpu_scaling_frequency_hertz{job=\"node\"})", "unit": "hertz", "optional": true},
+    {"id": "fan_cpu_frequency_max_hz", "promql": "max(node_cpu_scaling_frequency_hertz{job=\"node\"})", "unit": "hertz", "optional": true},
+    {"id": "fan_cpu_high_frequency_ratio", "promql": "avg(node_cpu_scaling_frequency_hertz{job=\"node\"} > bool 0.8 * node_cpu_scaling_frequency_max_hertz{job=\"node\"})", "unit": "ratio", "optional": true}
+  ],
+  "cpu_power": [
+    {"id": "fan_cpu_package_power_watt", "promql": "rate(fedora_diag_cpu_energy_joules_total{job=\"node\",zone=\"package-0\"}[2m])", "unit": "watt", "optional": true},
+    {"id": "fan_cpu_core_power_watt", "promql": "rate(fedora_diag_cpu_energy_joules_total{job=\"node\",zone=\"core\"}[2m])", "unit": "watt", "optional": true}
+  ],
+  "cpu_temperature": [
+    {"id": "fan_cpu_temperature_celsius", "promql": "max(node_hwmon_temp_celsius{job=\"node\"} * on(instance,chip) group_left(chip_name) node_hwmon_chip_names{job=\"node\",chip_name=\"k10temp\"})", "unit": "celsius", "optional": true}
+  ],
+  "cpu_throttling": [
+    {"id": "fan_cpu_thermal_throttle_total", "promql": "fedora_diag_cpu_thermal_throttle_total{job=\"node\"}", "unit": "events", "optional": true},
+    {"id": "fan_processor_cooling_state", "promql": "max(node_cooling_device_cur_state{job=\"node\",type=\"Processor\"})", "unit": "state", "optional": true}
+  ],
+  "gpu_usage": [
+    {"id": "fan_gpu_busy_percent", "promql": "max(fedora_diag_gpu_busy_percent{job=\"node\"})", "unit": "percent", "optional": true},
+    {"id": "fan_gpu_vram_used_bytes", "promql": "sum(fedora_diag_gpu_vram_used_bytes{job=\"node\"})", "unit": "bytes", "optional": true},
+    {"id": "fan_gpu_vram_total_bytes", "promql": "sum(fedora_diag_gpu_vram_total_bytes{job=\"node\"})", "unit": "bytes", "optional": true}
+  ],
+  "gpu_clock": [
+    {"id": "fan_gpu_core_clock_hz", "promql": "max(node_hwmon_freq_freq_mhz{job=\"node\"} * 1000000)", "unit": "hertz", "optional": true},
+    {"id": "fan_gpu_memory_clock_hz", "promql": "max(fedora_diag_gpu_mclk_hertz{job=\"node\"})", "unit": "hertz", "optional": true}
+  ],
+  "gpu_temperature": [
+    {"id": "fan_gpu_temperature_celsius", "promql": "max(node_hwmon_temp_celsius{job=\"node\"} * on(instance,chip) group_left(chip_name) node_hwmon_chip_names{job=\"node\",chip_name=\"amdgpu\"})", "unit": "celsius", "optional": true}
+  ],
+  "gpu_power": [
+    {"id": "fan_apu_ppt_watt", "promql": "max(node_hwmon_power_watt{job=\"node\"} * on(instance,chip) group_left(chip_name) node_hwmon_chip_names{job=\"node\",chip_name=\"amdgpu\"})", "unit": "watt", "optional": true},
+    {"id": "fan_apu_ppt_average_watt", "promql": "max(node_hwmon_power_average_watt{job=\"node\"} * on(instance,chip) group_left(chip_name) node_hwmon_chip_names{job=\"node\",chip_name=\"amdgpu\"})", "unit": "watt", "optional": true}
+  ],
+  "fan_speed": [
+    {"id": "fan_rpm", "promql": "node_hwmon_fan_rpm{job=\"node\"} and on(job,instance,chip) node_hwmon_chip_names{job=\"node\",chip_name=\"thinkpad\"}", "unit": "rpm", "optional": true},
+    {"id": "fan_rpm_max", "promql": "max(node_hwmon_fan_rpm{job=\"node\"} and on(job,instance,chip) node_hwmon_chip_names{job=\"node\",chip_name=\"thinkpad\"})", "unit": "rpm", "optional": true},
+    {"id": "fan_pwm", "promql": "node_hwmon_pwm{job=\"node\"} and on(job,instance,chip) node_hwmon_chip_names{job=\"node\",chip_name=\"thinkpad\"}", "unit": "raw", "optional": true}
+  ],
+  "top_cpu_processes": [
+    {"id": "fan_top_cpu_process_percent", "promql": "fedora_diag_process_cpu_percent{job=\"node\"}", "unit": "percent_of_one_cpu", "optional": true},
+    {"id": "fan_top_process_threads", "promql": "fedora_diag_process_threads{job=\"node\"}", "unit": "threads", "optional": true},
+    {"id": "fan_top_process_memory_bytes", "promql": "fedora_diag_process_resident_memory_bytes{job=\"node\"}", "unit": "bytes", "optional": true}
+  ],
+  "top_io_processes": [
+    {"id": "fan_top_process_read_bytes_per_second", "promql": "fedora_diag_process_read_bytes_per_second{job=\"node\"}", "unit": "bytes_per_second", "optional": true},
+    {"id": "fan_top_process_write_bytes_per_second", "promql": "fedora_diag_process_write_bytes_per_second{job=\"node\"}", "unit": "bytes_per_second", "optional": true}
+  ],
+  "interrupts": [
+    {"id": "fan_interrupts_per_second", "promql": "rate(node_intr_total{job=\"node\"}[2m])", "unit": "interrupts_per_second", "optional": true},
+    {"id": "fan_interrupt_source_per_second", "promql": "rate(fedora_diag_interrupt_source_total{job=\"node\"}[2m])", "unit": "interrupts_per_second", "optional": true}
+  ],
+  "softirqs": [
+    {"id": "fan_softirqs_total_per_second", "promql": "sum(rate(fedora_diag_softirqs_total{job=\"node\"}[2m]))", "unit": "softirqs_per_second", "optional": true},
+    {"id": "fan_softirq_per_second", "promql": "rate(fedora_diag_softirqs_total{job=\"node\"}[2m])", "unit": "softirqs_per_second", "optional": true}
+  ],
+  "context_switches": [
+    {"id": "fan_context_switches_per_second", "promql": "rate(node_context_switches_total{job=\"node\"}[2m])", "unit": "context_switches_per_second", "optional": true},
+    {"id": "fan_processes_runnable", "promql": "node_procs_running{job=\"node\"}", "unit": "processes", "optional": true},
+    {"id": "fan_processes_blocked", "promql": "node_procs_blocked{job=\"node\"}", "unit": "processes", "optional": true}
+  ],
+  "battery_power": [
+    {"id": "fan_battery_power_watt", "promql": "node_power_supply_power_watt{job=\"node\",power_supply=~\"BAT.*\"}", "unit": "watt", "optional": true},
+    {"id": "fan_battery_capacity_percent", "promql": "node_power_supply_capacity{job=\"node\",power_supply=~\"BAT.*\"}", "unit": "percent", "optional": true},
+    {"id": "fan_external_power_online", "promql": "node_power_supply_online{job=\"node\"}", "unit": "boolean", "optional": true}
+  ]
+}

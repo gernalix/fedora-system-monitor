@@ -1,0 +1,69 @@
+{
+  "cpu": [
+    {"id": "cpu_total_percent", "promql": "100 * (1 - avg(rate(node_cpu_seconds_total{job=\"node\",mode=\"idle\"}[5m])))", "unit": "percent", "optional": false},
+    {"id": "cpu_per_core_percent", "promql": "100 * (1 - avg by (cpu) (rate(node_cpu_seconds_total{job=\"node\",mode=\"idle\"}[5m])))", "unit": "percent", "optional": false}
+  ],
+  "load": [
+    {"id": "load_1m", "promql": "node_load1{job=\"node\"}", "unit": "load", "optional": false},
+    {"id": "load_5m", "promql": "node_load5{job=\"node\"}", "unit": "load", "optional": false},
+    {"id": "load_15m", "promql": "node_load15{job=\"node\"}", "unit": "load", "optional": false}
+  ],
+  "memory": [
+    {"id": "memory_total_bytes", "promql": "node_memory_MemTotal_bytes{job=\"node\"}", "unit": "bytes", "optional": false},
+    {"id": "memory_available_bytes", "promql": "node_memory_MemAvailable_bytes{job=\"node\"}", "unit": "bytes", "optional": false},
+    {"id": "memory_used_percent", "promql": "100 * (1 - node_memory_MemAvailable_bytes{job=\"node\"} / node_memory_MemTotal_bytes{job=\"node\"})", "unit": "percent", "optional": false}
+  ],
+  "swap": [
+    {"id": "swap_total_bytes", "promql": "node_memory_SwapTotal_bytes{job=\"node\"}", "unit": "bytes", "optional": false},
+    {"id": "swap_free_bytes", "promql": "node_memory_SwapFree_bytes{job=\"node\"}", "unit": "bytes", "optional": false},
+    {"id": "swap_used_percent", "promql": "100 * (1 - node_memory_SwapFree_bytes{job=\"node\"} / clamp_min(node_memory_SwapTotal_bytes{job=\"node\"}, 1))", "unit": "percent", "optional": false}
+  ],
+  "filesystem": [
+    {"id": "filesystem_size_bytes", "promql": "node_filesystem_size_bytes{job=\"node\",device_error=\"\"}", "unit": "bytes", "optional": false},
+    {"id": "filesystem_available_bytes", "promql": "node_filesystem_avail_bytes{job=\"node\",device_error=\"\"}", "unit": "bytes", "optional": false},
+    {"id": "filesystem_available_percent", "promql": "100 * node_filesystem_avail_bytes{job=\"node\",device_error=\"\"} / node_filesystem_size_bytes{job=\"node\",device_error=\"\"}", "unit": "percent", "optional": false},
+    {"id": "filesystem_inodes_free_percent", "promql": "100 * node_filesystem_files_free{job=\"node\",device_error=\"\"} / clamp_min(node_filesystem_files{job=\"node\",device_error=\"\"}, 1)", "unit": "percent", "optional": true}
+  ],
+  "disk_io": [
+    {"id": "disk_read_bytes_per_second", "promql": "rate(node_disk_read_bytes_total{job=\"node\",device!~\"^(loop|zram).*$\"}[5m])", "unit": "bytes_per_second", "optional": false},
+    {"id": "disk_written_bytes_per_second", "promql": "rate(node_disk_written_bytes_total{job=\"node\",device!~\"^(loop|zram).*$\"}[5m])", "unit": "bytes_per_second", "optional": false},
+    {"id": "disk_io_utilisation_percent", "promql": "100 * rate(node_disk_io_time_seconds_total{job=\"node\",device!~\"^(loop|zram).*$\"}[5m])", "unit": "percent", "optional": false},
+    {"id": "disk_reads_per_second", "promql": "rate(node_disk_reads_completed_total{job=\"node\",device!~\"^(loop|zram).*$\"}[5m])", "unit": "operations_per_second", "optional": true},
+    {"id": "disk_writes_per_second", "promql": "rate(node_disk_writes_completed_total{job=\"node\",device!~\"^(loop|zram).*$\"}[5m])", "unit": "operations_per_second", "optional": true}
+  ],
+  "network": [
+    {"id": "network_receive_bytes_per_second", "promql": "rate(node_network_receive_bytes_total{job=\"node\",device!=\"lo\"}[5m])", "unit": "bytes_per_second", "optional": false},
+    {"id": "network_transmit_bytes_per_second", "promql": "rate(node_network_transmit_bytes_total{job=\"node\",device!=\"lo\"}[5m])", "unit": "bytes_per_second", "optional": false},
+    {"id": "network_receive_errors_per_second", "promql": "rate(node_network_receive_errs_total{job=\"node\",device!=\"lo\"}[5m])", "unit": "errors_per_second", "optional": true},
+    {"id": "network_transmit_errors_per_second", "promql": "rate(node_network_transmit_errs_total{job=\"node\",device!=\"lo\"}[5m])", "unit": "errors_per_second", "optional": true}
+  ],
+  "uptime": [
+    {"id": "uptime_seconds", "promql": "time() - node_boot_time_seconds{job=\"node\"}", "unit": "seconds", "optional": false}
+  ],
+  "temperatures": [
+    {"id": "hwmon_temperature_celsius", "promql": "node_hwmon_temp_celsius{job=\"node\"}", "unit": "celsius", "optional": true},
+    {"id": "thermal_zone_temperature_celsius", "promql": "node_thermal_zone_temp{job=\"node\"}", "unit": "celsius", "optional": true}
+  ],
+  "pressure": [
+    {"id": "pressure_cpu_waiting_seconds_per_second", "promql": "rate(node_pressure_cpu_waiting_seconds_total{job=\"node\"}[5m])", "unit": "seconds_per_second", "optional": true},
+    {"id": "pressure_memory_waiting_seconds_per_second", "promql": "rate(node_pressure_memory_waiting_seconds_total{job=\"node\"}[5m])", "unit": "seconds_per_second", "optional": true},
+    {"id": "pressure_io_waiting_seconds_per_second", "promql": "rate(node_pressure_io_waiting_seconds_total{job=\"node\"}[5m])", "unit": "seconds_per_second", "optional": true}
+  ],
+  "processes": [
+    {"id": "processes_running", "promql": "node_procs_running{job=\"node\"}", "unit": "processes", "optional": false},
+    {"id": "processes_blocked", "promql": "node_procs_blocked{job=\"node\"}", "unit": "processes", "optional": true},
+    {"id": "processes_by_state", "promql": "node_processes_state{job=\"node\"}", "unit": "processes", "optional": true},
+    {"id": "process_pids", "promql": "node_processes_pids{job=\"node\"}", "unit": "processes", "optional": true}
+  ],
+  "systemd": [
+    {"id": "systemd_failed_units", "promql": "sum(node_systemd_unit_state{job=\"node\",state=\"failed\"} == 1) or vector(0)", "unit": "units", "optional": false},
+    {"id": "systemd_units_by_state", "promql": "sum by (state) (node_systemd_unit_state{job=\"node\"})", "unit": "units", "optional": false},
+    {"id": "systemd_service_restarts_total", "promql": "node_systemd_service_restart_total{job=\"node\"}", "unit": "restarts", "optional": true}
+  ],
+  "prometheus_health": [
+    {"id": "target_up", "promql": "up", "unit": "boolean", "optional": false},
+    {"id": "scrape_duration_seconds", "promql": "scrape_duration_seconds", "unit": "seconds", "optional": false},
+    {"id": "scrape_samples_scraped", "promql": "scrape_samples_scraped", "unit": "samples", "optional": false},
+    {"id": "prometheus_tsdb_head_series", "promql": "prometheus_tsdb_head_series{job=\"prometheus\"}", "unit": "series", "optional": true}
+  ]
+}
