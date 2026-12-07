@@ -8,6 +8,13 @@ le variazioni cumulative di spazio libero di almeno 1 GiB.
 
 Lo scanner dei [consumi delle unità systemd](docs/human/unit-resources.md) gira nel collector al minuto.
 
+## Scegli il componente
+
+- Monitor continuo, alert e storico SQLite: [panoramica del monitor](docs/human/overview.md).
+- Analisi di ventola, potenza o raccolta diagnostica mirata:
+  [componente Fedora Diagnostics](components/fedora-diagnostics/README.md).
+  Il componente non è avviato o installato dal monitor.
+
 ## Uso rapido
 
 ```bash
