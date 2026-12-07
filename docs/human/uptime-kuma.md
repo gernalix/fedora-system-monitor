@@ -15,7 +15,10 @@ retry e nessun reinvio periodico dello stesso stato. Gli alert sono aggregati pe
 categoria: una transizione apre `DOWN`, la recovery invia una sola transizione
 `UP`, mentre gli heartbeat rappresentano lo stato complessivo corrente.
 
-`Fedora Services` resta il failure domain aggregato. In aggiunta, ogni servizio
+`Fedora Services` aggrega gli errori di esecuzione e i problemi di disponibilità.
+Le soglie di CPU, memoria e I/O, comprese le risorse consumate dai job conclusi,
+generano avvisi nello storico Fedora e restano disponibili nel triage delle risorse.
+In aggiunta, ogni servizio
 personalizzato registrato come operativo può avere un Push Monitor indipendente
 `Fedora Service · <systemd identity>`. Gli endpoint sono identificati da una
 chiave deterministica `service_<slug>_<hash>`; il token resta esclusivamente nel

@@ -21,6 +21,7 @@ from fedora_system_monitor import __version__
 from fedora_system_monitor.capsules.alerting import AlertSignal, evaluate_event_alerts, evaluate_metric_alerts, storage_alert_ignored
 from fedora_system_monitor.capsules.collectors import CADENCE_SECONDS, CollectionResult, collect_scope
 from fedora_system_monitor.capsules.collectors.system import collect_db_check, database_integrity_records
+from fedora_system_monitor.capsules.collectors.unit_resources import COMPLETION_METRICS, RELATIVE_FLOORS
 from fedora_system_monitor.capsules.command import (
     LockUnavailable,
     configure_logging,
@@ -100,6 +101,9 @@ SYSTEM_CONFIG = Path("/etc/fedora-system-monitor/config.toml")
 PROJECT_CONFIG = SOURCE_ROOT / "config/fedora-system-monitor.toml"
 MEGAVAULT_CLI = Path("/home/daniele/MegaVault/megavault.py")
 MEGAVAULT_SERVICE_SNAPSHOT = Path("/run/fedora-system-monitor/megavault-systemd-snapshot.json")
+SERVICE_RESOURCE_ADVISORIES = frozenset(
+    f"service.resource.{metric}" for metric in (*RELATIVE_FLOORS, *COMPLETION_METRICS)
+)
 DEFAULT_UNITS = (
     "fedora-system-monitor-events.service",
     "fedora-system-monitor-lifecycle.service",
@@ -186,9 +190,13 @@ def _alert_transition_events(signals: Iterable[AlertSignal]) -> list[dict[str, A
     ]
 
 
-def _category_alert_endpoint(category: str, device_id: str | None, config: dict[str, Any]) -> str | None:
+def _category_alert_endpoint(
+    category: str, name: str, device_id: str | None, config: dict[str, Any]
+) -> str | None:
     endpoint = endpoint_key(category)
     if endpoint == "services":
+        if name in SERVICE_RESOURCE_ADVISORIES:
+            return None
         identity = (device_id or "").removeprefix("systemd-unit:")
         report = config.get("services", {}).get("health_reports", {}).get(identity, {})
         if report.get("standalone") is True:
@@ -199,7 +207,7 @@ def _category_alert_endpoint(category: str, device_id: str | None, config: dict[
 def _endpoint_alert_snapshot(db: Database, endpoint: str, config: dict[str, Any]) -> tuple[dict[str, Any], str]:
     rows = [
         row for row in db.active_alerts()
-        if _category_alert_endpoint(str(row["category"]), row.get("device_id"), config) == endpoint
+        if _category_alert_endpoint(str(row["category"]), str(row["name"]), row.get("device_id"), config) == endpoint
     ]
     signature = {
         "healthy": not rows,
@@ -220,7 +228,7 @@ def _flush_transition_notifications(
     transitions: list[AlertSignal],
     config: dict[str, Any],
 ) -> None:
-    endpoints = {_category_alert_endpoint(signal.category, signal.device_id, config) for signal in transitions}
+    endpoints = {_category_alert_endpoint(signal.category, signal.name, signal.device_id, config) for signal in transitions}
     endpoints.discard(None)
     if not endpoints:
         return
@@ -249,7 +257,7 @@ def _flush_transition_notifications(
                         f"endpoint:{endpoint}", signature, namespace="notification"
                     )
                     for signal in transitions:
-                        if _category_alert_endpoint(signal.category, signal.device_id, config) == endpoint:
+                        if _category_alert_endpoint(signal.category, signal.name, signal.device_id, config) == endpoint:
                             db.mark_alert_notification(signal.key, "delivered")
                     current, _ = _endpoint_alert_snapshot(db, endpoint, config)
                     if current == signature:
@@ -1038,7 +1046,7 @@ def _collect_command_with_kuma_snapshot(args: argparse.Namespace, config: dict[s
     active_alerts = db.active_alerts()
     active_by_endpoint: dict[str, int] = {}
     for alert in active_alerts:
-        key = _category_alert_endpoint(alert["category"], alert.get("device_id"), config)
+        key = _category_alert_endpoint(alert["category"], alert["name"], alert.get("device_id"), config)
         if key is not None:
             active_by_endpoint[key] = active_by_endpoint.get(key, 0) + 1
     heartbeat_categories: set[str] = set()

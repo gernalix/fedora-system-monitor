@@ -17,24 +17,48 @@ class FastHeartbeatTests(unittest.TestCase):
         config = {'services': {'health_reports': {identity: {'standalone': True}}}}
         db = Mock()
         db.active_alerts.return_value = [
-            {'category': 'service', 'device_id': identity, 'alert_key': 'snapshot',
+            {'category': 'service', 'name': 'service.active', 'device_id': identity, 'alert_key': 'snapshot',
              'severity': 'warning'},
-            {'category': 'service', 'device_id': 'other.service', 'alert_key': 'other',
+            {'category': 'service', 'name': 'service.active', 'device_id': 'other.service', 'alert_key': 'other',
              'severity': 'critical', 'message': 'Other service failed'},
         ]
         signature, _ = coordinator._endpoint_alert_snapshot(db, 'services', config)
         self.assertEqual(signature['alerts'], [('other', 'critical')])
         transition = Mock(category='service', device_id='systemd-unit:' + identity)
+        transition.name = 'service.active'
         with patch.object(coordinator, 'send_category_heartbeat') as send:
             coordinator._flush_transition_notifications(db, [transition], config)
             send.assert_not_called()
+
+    def test_resource_advisories_do_not_change_service_availability(self):
+        advisory = {'category': 'service', 'name': 'service.resource.completed_cpu_seconds',
+                    'device_id': 'system:example.service', 'alert_key': 'cpu',
+                    'severity': 'warning'}
+        db = Mock()
+        db.active_alerts.return_value = [advisory]
+        signature, _ = coordinator._endpoint_alert_snapshot(db, 'services', {})
+        self.assertEqual(signature, {'healthy': True, 'alerts': []})
+
+        transition = Mock(category='service', device_id=advisory['device_id'])
+        transition.name = advisory['name']
+        with patch.object(coordinator, 'send_category_heartbeat') as send:
+            coordinator._flush_transition_notifications(db, [transition], {})
+            send.assert_not_called()
+
+        failure = {**advisory, 'name': 'service.resource.failed_runs', 'alert_key': 'job'}
+        db.active_alerts.return_value.append(failure)
+        signature, _ = coordinator._endpoint_alert_snapshot(db, 'services', {})
+        self.assertEqual(signature, {'healthy': False, 'alerts': [('job', 'warning')]})
 
     def test_busy_slow_collection_defers_without_losing_heartbeat_or_clearing_alerts(self):
         with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
             root = Path(directory)
             db = Mock(path=root / 'db.sqlite')
             db.get_state.return_value = 0
-            db.active_alerts.return_value = [{'category': 'storage'}]
+            db.active_alerts.return_value = [
+                {'category': 'storage', 'name': 'filesystem_read_only'},
+                {'category': 'service', 'name': 'service.resource.memory_mib'},
+            ]
             config = {'monitor': {'lock_path': str(root / 'collector.lock')}}
             run = stack.enter_context(patch.object(coordinator, '_run_isolated_scope',
                 side_effect=lambda args, scope, config, db:
@@ -56,10 +80,16 @@ class FastHeartbeatTests(unittest.TestCase):
             self.assertEqual(successes, ['last-success:minute'])
             storage = next(call for call in heartbeat.call_args_list if call.args[1] == 'storage')
             self.assertFalse(storage.kwargs['healthy'])
+            service_status = next(call for call in heartbeat.call_args_list if call.args[1] == 'services')
+            self.assertTrue(service_status.kwargs['healthy'])
             services.assert_called_once()
             self.assertFalse(services.call_args.kwargs['collector_failed'])
             # The unchanged due timestamps allow the next ordinary tick to retry.
             run.reset_mock()
+            heartbeat.reset_mock()
+            db.active_alerts.return_value.append({'category': 'service', 'name': 'service.active'})
             report = coordinator._collect_command_with_kuma_snapshot(Namespace(scope='fast'), config, db)
             self.assertEqual([call.args[1] for call in run.call_args_list], ['minute', 'five_minute', 'fifteen_minute'])
             self.assertTrue(all(r['outcome'] == 'ok' for r in report['results']))
+            service_status = next(call for call in heartbeat.call_args_list if call.args[1] == 'services')
+            self.assertFalse(service_status.kwargs['healthy'])
