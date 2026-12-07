@@ -97,6 +97,10 @@ collect chat data or send messages. Fedora desktop keyring must be unlocked.
 
 Usare il comando utente `fsm-resources` sullo stesso database del campionatore. Il timer esistente continua a raccogliere le misure. Per scegliere un incidente ordinare con `rank --metric io_ops_min --order persistent` oppure usare `next` per il superamento relativo più alto fra le metriche.
 
+Le metriche I/O dei servizi contano i dispositivi di archiviazione alla base
+della gerarchia a blocchi. Le metriche di memoria possono rilevare la pressione
+da swap quando il sistema usa zram.
+
 ```bash
 fsm-resources case --id 4625 --verify --background --intervention archive-b04470a
 fsm-resources case --id 4625

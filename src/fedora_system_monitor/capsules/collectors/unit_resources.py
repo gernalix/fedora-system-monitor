@@ -45,10 +45,11 @@ def clean_inactive_file(total, stats):
     return max(0, inactive - dirty - writeback - mapped - shared)
 
 
-def leaf_devices(devices):
+def leaf_devices(devices, *, include_memory=True):
     # Do not charge dm-crypt and its backing device for the same operation.
     return {d.name for d in devices.iterdir()
-            if (d / "slaves").is_dir() and not any((d / "slaves").iterdir())}
+            if (d / "slaves").is_dir() and not any((d / "slaves").iterdir())
+            and (include_memory or not re.fullmatch(r"(?:zram|ram)[0-9]+", d.resolve().name))}
 
 
 def block_rows(raw, physical):
@@ -72,7 +73,7 @@ def block_counters(raw, physical):
 
 
 def read_cgroups(root=CGROUP, devices=DEVICES):
-    physical = leaf_devices(devices)
+    physical = leaf_devices(devices, include_memory=False)
     samples = {}
     skipped = 0
 

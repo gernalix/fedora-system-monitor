@@ -241,14 +241,24 @@ class UnitResources(unittest.TestCase):
             dev = Path(temp) / "block"
             (dev/"8:0/slaves").mkdir(parents=True)
             (dev/"252:0/slaves/sda").mkdir(parents=True)
+            for name, device_id in (("zram0", "251:0"), ("ram0", "1:0")):
+                backing = Path(temp) / name
+                (backing / "slaves").mkdir(parents=True)
+                (dev / device_id).symlink_to(backing, target_is_directory=True)
             for path in ("system.slice/web.service", "user.slice/user-1000.slice/user@1000.service/app.slice/web.service"):
                 p = root/path
                 p.mkdir(parents=True)
                 (p/"cpu.stat").write_text("usage_usec 1000\n")
-                (p/"io.stat").write_text("8:0 rios=6 wios=2 rbytes=24576 wbytes=8192\n252:0 rios=6 wios=2 rbytes=24576 wbytes=8192\n")
+                (p/"io.stat").write_text(
+                    "8:0 rios=6 wios=2 rbytes=24576 wbytes=8192\n"
+                    "252:0 rios=6 wios=2 rbytes=24576 wbytes=8192\n"
+                    "251:0 rios=10000 wios=2 rbytes=40960000 wbytes=8192\n"
+                    "1:0 rios=7 wios=2 rbytes=28672 wbytes=8192\n"
+                )
             samples, skipped = scanner.read_cgroups(root, dev)
             self.assertEqual((set(samples), skipped), ({"system:web.service", self.unit}, 0))
             self.assertEqual(samples[self.unit]["io"], {"8:0": 8})
+            self.assertEqual(samples[self.unit]["io_bytes"], {"8:0": 32768})
             self.assertNotIn("memory", samples[self.unit])
 
     def test_journal_filters_manager_identity_and_output_budget(self):
