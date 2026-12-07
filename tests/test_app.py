@@ -20,9 +20,12 @@ from fedora_system_monitor.capsules.runtime.coordinator import (
     _hook_command,
     _persist_signals,
     _run_isolated_scope,
+    _run_scope,
 )
 from fedora_system_monitor.capsules.alerting import AlertSignal
+from fedora_system_monitor.capsules.collectors import CollectionResult
 from fedora_system_monitor.capsules.command import CommandResult
+from fedora_system_monitor.capsules.config import load_config
 from fedora_system_monitor.capsules.database import Database, SCHEMA_VERSION
 from fedora_system_monitor.capsules.notifications import NotificationResult
 
@@ -127,6 +130,46 @@ class AppTests(unittest.TestCase):
                 else:
                     self.assertEqual(result, stored)
         self.assertEqual(summary["current"], [{"device_id": "fixture"}])
+
+    def test_daily_records_full_integrity_result_and_validates_backup(self) -> None:
+        module = "fedora_system_monitor.capsules.runtime.coordinator"
+        with tempfile.TemporaryDirectory() as temp:
+            config = load_config(None)
+            backups = Path(temp) / "backups"
+            config["monitor"]["backup_directory"] = str(backups)
+            db = Database(Path(temp) / "db")
+            self.addCleanup(db.close)
+            with patch(module + ".collect_scope", return_value=CollectionResult("daily")), patch.object(
+                db, "integrity_check", wraps=db.integrity_check,
+            ) as integrity:
+                result = _run_scope("daily", config, db)
+            integrity.assert_called_once_with()
+            self.assertTrue(result["maintenance"]["db_check"]["ok"])
+            self.assertIn("backup_integrity", [phase["phase"] for phase in result["maintenance"]["resource_phases"]])
+            self.assertTrue((backups / result["maintenance"]["backup"]).is_file())
+            metrics = db.query("SELECT value, details_json FROM periodic_metrics WHERE name='database_integrity_ok'")
+            self.assertEqual(len(metrics), 1)
+            self.assertEqual(metrics[0]["value"], 1)
+            self.assertEqual(json.loads(metrics[0]["details_json"]), {"quick": False, "problem_count": 0})
+
+    def test_daily_preserves_integrity_observation_when_backup_fails(self) -> None:
+        module = "fedora_system_monitor.capsules.runtime.coordinator"
+        with tempfile.TemporaryDirectory() as temp:
+            config = load_config(None)
+            config["monitor"]["backup_directory"] = str(Path(temp) / "backups")
+            db = Database(Path(temp) / "db")
+            self.addCleanup(db.close)
+            with patch(module + ".collect_scope", return_value=CollectionResult("daily")), patch.object(
+                db, "backup", side_effect=OSError("backup failed"),
+            ), patch.object(db, "integrity_check", wraps=db.integrity_check) as integrity:
+                with self.assertRaisesRegex(OSError, "backup failed"):
+                    _run_scope("daily", config, db)
+            integrity.assert_called_once_with(quick=True)
+            run = db.query("SELECT outcome, error_message FROM collector_runs")[0]
+            self.assertEqual(run, {"outcome": "error", "error_message": "backup failed"})
+            metrics = db.query("SELECT value, details_json FROM periodic_metrics WHERE name='database_integrity_ok'")
+            self.assertEqual(len(metrics), 1)
+            self.assertEqual(json.loads(metrics[0]["details_json"]), {"quick": True, "problem_count": 0})
 
     def test_daily_coordinator_requests_receipt_only_for_text_journal(self) -> None:
         module = "fedora_system_monitor.capsules.runtime.coordinator"

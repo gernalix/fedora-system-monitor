@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 import json
 import math
 import os
@@ -633,19 +633,28 @@ def collect_directory_sizes(scope: str, config: Mapping[str, Any], db: object) -
     return result
 
 
+def database_integrity_records(scope: str, diagnostics: Iterable[str], *, quick: bool) -> CollectionResult:
+    cadence = CADENCE_SECONDS[scope]
+    result = CollectionResult(scope)
+    problems = sum(str(item).strip().lower() != "ok" for item in diagnostics)
+    details = {"quick": quick, "problem_count": problems}
+    result.metrics.append(record(cadence, "monitor", "database_integrity_ok", int(not problems), "boolean",
+                                 severity="critical" if problems else "info", source="sqlite", details=details))
+    if problems:
+        result.events.append(record(cadence, "monitor", "database_integrity_failed", problems, "problems",
+                                    severity="critical", source="sqlite", details=details, outcome="error",
+                                    error_message="SQLite integrity check reported problems"))
+    return result
+
+
 def collect_db_check(scope: str, config: Mapping[str, Any], db: object, *, quick: bool) -> CollectionResult:
     del config
-    cadence = CADENCE_SECONDS[scope]
     result = CollectionResult(scope)
     integrity = getattr(db, "integrity_check", None)
     if integrity is None:
         return result
     try:
-        raw = list(integrity(quick=quick) or [])
-        problems = [item for item in raw if str(item).strip().lower() != "ok"]
-        result.metrics.append(record(cadence, "monitor", "database_integrity_ok", 0 if problems else 1, "boolean", severity="critical" if problems else "info", source="sqlite", details={"quick": quick, "problem_count": len(problems)}))
-        if problems:
-            result.events.append(record(cadence, "monitor", "database_integrity_failed", len(problems), "problems", severity="critical", source="sqlite", details={"quick": quick, "problem_count": len(problems)}, outcome="error", error_message="SQLite integrity check reported problems"))
+        return database_integrity_records(scope, integrity(quick=quick) or [], quick=quick)
     except Exception as exc:
         result.errors.append(f"database integrity: {type(exc).__name__}")
     return result

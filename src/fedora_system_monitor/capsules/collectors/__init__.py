@@ -35,7 +35,6 @@ from .system import (
     collect_battery_health,
     collect_btrfs_health,
     collect_coredumps,
-    collect_db_check,
     collect_directory_sizes,
     collect_hardware_inventory,
     collect_smart,
@@ -61,10 +60,6 @@ def _smart_synthetic(scope: str, config: Mapping[str, Any], db: object) -> Colle
 
 def _smart_detailed(scope: str, config: Mapping[str, Any], db: object) -> CollectionResult:
     return collect_smart(scope, config, db, detailed=True)
-
-
-def _db_quick(scope: str, config: Mapping[str, Any], db: object) -> CollectionResult:
-    return collect_db_check(scope, config, db, quick=True)
 
 
 from .process_history import collect_process_history
@@ -114,7 +109,6 @@ _COLLECTORS: dict[str, tuple[tuple[str, Collector], ...]] = {
         ("battery_health", collect_battery_health),
         ("directory_sizes", collect_directory_sizes),
         ("updates", collect_updates),
-        ("database_quick_check", _db_quick),
         ("expected_mounts", collect_expected_mounts),
     ),
     "weekly": (

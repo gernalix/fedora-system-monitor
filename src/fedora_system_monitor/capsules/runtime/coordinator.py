@@ -19,7 +19,8 @@ from zoneinfo import ZoneInfo
 
 from fedora_system_monitor import __version__
 from fedora_system_monitor.capsules.alerting import AlertSignal, evaluate_event_alerts, evaluate_metric_alerts, storage_alert_ignored
-from fedora_system_monitor.capsules.collectors import CADENCE_SECONDS, collect_scope
+from fedora_system_monitor.capsules.collectors import CADENCE_SECONDS, CollectionResult, collect_scope
+from fedora_system_monitor.capsules.collectors.system import collect_db_check, database_integrity_records
 from fedora_system_monitor.capsules.command import (
     LockUnavailable,
     configure_logging,
@@ -649,6 +650,15 @@ def _prune_backups(directory: Path, daily: int, weekly: int, monthly: int) -> in
     return deleted
 
 
+def _persist_daily_integrity(
+    db: Database, config: dict[str, Any], run_id: int, result: CollectionResult,
+) -> tuple[int, int, list[AlertSignal]]:
+    metrics = db.insert_metrics(result.metrics, cadence_seconds=CADENCE_SECONDS["daily"], collector_run_id=run_id)
+    events = db.insert_events(result.events, collector_run_id=run_id)
+    transitions = _persist_signals(db, evaluate_event_alerts(result.events), config)
+    return metrics, events, transitions
+
+
 def _run_scope(scope: str, config: dict[str, Any], db: Database) -> dict[str, Any]:
     cadence = CADENCE_SECONDS.get(scope, 3600)
     if cadence <= 0:
@@ -691,7 +701,23 @@ def _run_scope(scope: str, config: dict[str, Any], db: Database) -> dict[str, An
             else []
         )
         if scope == "daily":
-            maintenance = _maintenance_daily(config, db)
+            try:
+                maintenance = _maintenance_daily(config, db)
+            except Exception:
+                # Preserve the live health observation if maintenance could not reach its full check.
+                try:
+                    fallback = collect_db_check(scope, config, db, quick=True)
+                    added_metrics, added_events, _ = _persist_daily_integrity(db, config, run_id, fallback)
+                    metrics_inserted += added_metrics
+                    events_inserted += added_events
+                except Exception as exc:
+                    LOGGER.warning("daily integrity fallback could not record diagnostics: %s", type(exc).__name__)
+                raise
+            integrity = database_integrity_records(scope, maintenance["db_check"]["integrity"], quick=False)
+            added_metrics, added_events, integrity_transitions = _persist_daily_integrity(db, config, run_id, integrity)
+            metrics_inserted += added_metrics
+            events_inserted += added_events
+            transitions.extend(integrity_transitions)
         elif scope == "weekly":
             retention = config["retention"]
             maintenance = {
