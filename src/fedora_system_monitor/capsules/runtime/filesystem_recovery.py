@@ -78,9 +78,17 @@ def readonly_recoveries(db):
         return []
     try:
         mounted = json.loads(mounts.stdout)["filesystems"]
-        writable = {str(item.get("uuid") or "").lower() for item in mounted
-                    if "rw" in str(item.get("options") or "").split(",")
-                    and "ro" not in str(item.get("options") or "").split(",")}
+        writable = set()
+        emergency = set()
+        for item in mounted:
+            uuid = str(item.get("uuid") or "").lower()
+            options = set(str(item.get("options") or "").split(","))
+            # ext4 can keep the generic rw flag after an emergency transition.
+            if options & {"emergency_ro", "shutdown"}:
+                emergency.add(uuid)
+            elif "rw" in options and "ro" not in options:
+                writable.add(uuid)
+        writable.difference_update(emergency)
     except (ValueError, KeyError, TypeError):
         return []
     lifecycle_by_boot = {}

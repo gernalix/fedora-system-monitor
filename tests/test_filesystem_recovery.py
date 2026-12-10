@@ -76,8 +76,9 @@ class FilesystemRecoveryTests(unittest.TestCase):
                 for name in ('filesystem_read_only','filesystem_remounted_read_only'):
                     db.open_alert_transition(name,category='storage',name=name,severity='critical',source='kernel',
                                              device_id='kernel:sdc1',details=DETAILS,message='read only')
-                def run(mounted_uuid=UUID, options='rw,relatime', valid=True, journal_ok=True):
-                    mounts=SimpleNamespace(ok=True,stdout=json.dumps({'filesystems':[{'uuid':mounted_uuid,'options':options}]}))
+                def run(mounted_uuid=UUID, options='rw,relatime', valid=True, journal_ok=True, extra_mounts=()):
+                    filesystems = [{'uuid': mounted_uuid, 'options': options}, *extra_mounts]
+                    mounts=SimpleNamespace(ok=True,stdout=json.dumps({'filesystems':filesystems}))
                     journal=SimpleNamespace(ok=journal_ok,stdout='\n'.join(json.dumps(r) for r in lifecycle()) if valid else '{')
                     with patch('fedora_system_monitor.capsules.runtime.filesystem_recovery.Path.read_text',return_value=BOOT), \
                          patch('fedora_system_monitor.capsules.runtime.filesystem_recovery.run_command',side_effect=[mounts,journal]) as command:
@@ -87,6 +88,12 @@ class FilesystemRecoveryTests(unittest.TestCase):
                 self.assertEqual(len(run()),2)
                 self.assertEqual(run(mounted_uuid=OTHER),[])
                 self.assertEqual(run(options='ro,relatime'),[])
+                self.assertEqual(len(run(options='rw,seclabel,errors=remount-ro')), 2)
+                for options in ('rw,seclabel,errors=remount-ro,emergency_ro', 'rw,shutdown'):
+                    with self.subTest(options=options):
+                        self.assertEqual(run(options=options), [])
+                self.assertEqual(run(extra_mounts=[{'uuid': UUID, 'options': 'rw,emergency_ro'}]), [])
+                self.assertEqual(len(run(extra_mounts=[{'uuid': OTHER, 'options': 'rw,emergency_ro'}])), 2)
                 self.assertEqual(run(valid=False),[])
                 self.assertEqual(run(journal_ok=False),[])
                 # Deriving evidence never closes or edits an alert itself.
