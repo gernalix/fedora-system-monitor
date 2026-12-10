@@ -22,10 +22,12 @@ architecture:
     Bounded collector/coordinator capsules feed SQLite monitoring, alerting and read-only
     reporting. Database facade delegates alerts, retention and process history to separate
     modules. Optional execution_archive owns private manifests, compressed originals and
-    rebuildable FTS; resource_rescue separates pressure policy, conservative target identity,
-    dialog and explicitly confirmed app/Chrome actions. The existing collector owns the
-    database and recovery paths, including private desktop notification history. The opt-in read receipt timer and service track a specific
-    outgoing Telegram message with separate state and fixtures.
+    rebuildable FTS; resource_rescue separates pressure policy, conservative target
+    identity, dialog and explicitly confirmed app/Chrome actions. The existing collector
+    owns the database and recovery paths, including private desktop notification history.
+    The opt-in read receipt timer and service track a specific outgoing Telegram message
+    with separate state and fixtures. The daily health metric reuses the full
+    database-integrity result. Resource advisories remain separate from Kuma availability.
   entrypoints:
   - src/fedora_system_monitor/app.py
   - scripts/install.sh
@@ -230,7 +232,7 @@ references:
   megavault: /home/daniele/MegaVault/megavault.sqlite
   c2: Historical-only reference; no dispatch or lifecycle writes.
 freshness:
-  reviewed_commit: efa1e45f107141119e9ad34b4ae4e170f6a16e47
+  reviewed_commit: 93bfda716618c11f3552e3cb3e9df2755e98999b
   watch_paths:
   - src
   - tests
