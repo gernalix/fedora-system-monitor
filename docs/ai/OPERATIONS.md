@@ -31,6 +31,8 @@ THRESHOLD.network=Wi-Fi down 120 seconds,Internet down 180 seconds,three disconn
 THRESHOLD.services=Three restarts within 15 minutes indicates restart loop
 ALERT.cooldown=Unchanged active alerts are not re-notified and default reminders are bounded to six hours
 ALERT.recovery=Crossing hysteresis or receiving a native recovery closes the active alert and sends one recovery
+ALERT.filesystem_read_only_recovery=Require post-incident read-write journal evidence for the same filesystem UUID and a writable PID 1 mount. Exact emergency_ro or shutdown options veto recovery across views of that UUID; errors=remount-ro alone is policy, not current state. This is alert reconciliation, not proof that an archive is readable.
+ALERT.filesystem_backing_presence=A PID 1 mount and mapper node can remain after a physical backing path disappears. Inspect current mounts and the mapper's sysfs slaves; a dangling dependency or missing block node is not evidence that the disk is mounted safely. USB enumeration, USB authorization, a live LUKS mapping, a clean mount and independent file readback are distinct checks; a directory stat proves metadata access only. Keep the incident open until the same backing identity is present and the requested data has a separate readback. Do not mount, remount, repair, or wake a standby disk merely to classify an alert.
 ALERT.running_oneshot=A oneshot observed during activation leaves its service.active alert unchanged until a later sample establishes the outcome.
 ALERT.aggregate=Each Kuma category receives one health status summarizing all active category alerts
 TELEGRAM.delta=Send one concise message per filesystem when absolute free-space change from the last delivered baseline is at least 1GiB;smaller changes remain cumulative
@@ -120,6 +122,86 @@ Avviare la verifica subito dopo la modifica. La stessa etichetta per lo stesso i
 Quando mancano le scansioni di un avvio, il comando di confronto sul database di produzione consulta in sola lettura fino a tre backup successivi alla finestra, entro sette giorni. Identifica ogni avvio tramite il suo boot ID e indica il file sorgente. Per un altro database si può indicare esplicitamente la directory con `--backups DIR`.
 
 La quota dell’archivio esecuzioni somma le dimensioni dei file degli eventi chiusi durante l’indicizzazione. Misura a ogni controllo i file della radice, gli eventi attivi e le directory sconosciute. Al primo accesso dopo 15 minuti, dopo il riavvio, dopo la morte di un writer sotto lock e durante il recupero rilegge le dimensioni degli eventi chiusi. Le modifiche manuali a un evento chiuso possono emergere al riconteggio. Prima di eliminare un originale per quota o troncare una cattura per una stima eccessiva, verifica i byte sul filesystem.
+
+### Distinguere un servizio utente attivo da un picco storico
+
+Conferma manager/UID, unità e `InvocationID` prima di classificare un
+allarme. Una voce Chromium non identifica da sola il programma; non
+interrompere Chrome o ChatGPT Desktop per deduzione dal nome. Un picco
+di un'invocazione già terminata non equivale a carico corrente.
+
+Da `9813eac`, il collector interroga direttamente il bus systemd
+dell'operatore, senza creare unità helper, in
+`capsules/collectors/unit_resources.py`; non dedurre inattività da un bus
+non raggiungibile. La vista delle ricevute in
+`capsules/reporting/resource_followup.py` consulta il ledger in sola
+lettura; una scadenza resa a video non prova che sia stata scritta.
+I test mirati sono `test_unit_resources.py` e
+`test_resource_followup.py`.
+
+**Prova di recupero 2026-12-06:** il deploy di `9813eac` e il rientro
+dell'avviso Twig dopo due campioni consecutivi della stessa invocazione
+attiva sono riportati dall'executor di Kuma. È una prova per quel caso,
+non per tutti gli avvisi di Fedora Services. Controlla il collector,
+poi l'aggiornamento della vista Kuma separatamente.
+
+### Un avviso chiuso si riapre sotto soglia
+
+Confronta l'ultima osservazione persistita con il momento della chiusura
+e con i nuovi campioni. Da `8b3e4ac`, una chiusura registrata più recente
+resetta lo stato precedente del collector senza cancellare la storia;
+due nuove osservazioni sopra soglia possono ancora aprire un vero avviso.
+Non simulare il rientro con un push verde.
+
+**Prova 2026-12-06 riportata dall'executor:** dopo il deploy di
+`07bc874`, l'avviso del registratore Eufy è rimasto chiuso per due
+cicli e il registratore ha continuato a scrivere. Ciò non convalida
+altri avvisi né la soglia per CPU accumulata su servizi longevi.
+
+### La finestra del journal è vuota ma l’avviso non rientra
+
+Su Fedora con `journalctl` 262, la lettura in avanti con entrambi i
+limiti temporali può risultare vuota pur contenendo eventi. Da
+`5d572a1`, `journal_window` in
+`src/fedora_system_monitor/capsules/collectors/unit_resources.py`
+legge al contrario, mantenendo entrambi i limiti, il boot e il limite
+di righe. Le quantità sommate e i picchi non dipendono dall'ordine.
+Una finestra vuota non prova da sola che l'unità non sia mai rientrata.
+
+Controlla il test mirato e distingui il riscontro a posteriori dal
+runtime effettivamente installato, dai nuovi campioni e dallo stato in
+Kuma. Il replay ha ritrovato evidenza di rientro per l'analisi Eufy e
+la sincronizzazione Git. In seguito l'executor ha riportato deploy
+riuscito e rientro Eufy. L'avviso Git è stato chiuso nel collector dopo
+riscontro di due esecuzioni sotto soglia, mantenendo lo storico; il
+nuovo stato in Kuma va verificato separatamente. Se la sessione non
+consente il deploy, consegnalo all'operatore autorizzato; non aggirare
+il vincolo.
+
+### Picco del backup SQLite: distinguere cache e memoria del processo
+
+Copia e verifica d'integrità sono fasi distinte. Misura picco del
+cgroup, memoria anonima, cache dei file e attese I/O separatamente, su
+un backup isolato. Confronta con il profilo del job ordinario prima di
+cambiare l'avviso o semplificare il controllo.
+
+**Prova 2026-12-06 riportata dall'executor:** `quick_check` è riuscito
+in 2m38s ma ha raggiunto 4,7 GiB, quasi tutti di cache dei file.
+Il confronto con `integrity_check` è stato interrotto per I/O; non
+stabilisce un confronto completo. Non sostituire il controllo
+d'integrità con quello rapido per risolvere questo avviso di memoria.
+
+Da `f24009d`, leggi i record `resource_phases` della prima esecuzione
+giornaliera conclusa con il nuovo runtime. Il picco cgroup è cumulativo
+dall'avvio del job: non attribuire il suo valore assoluto a tutte le fasi.
+Confronta tempi, CPU e contatori prima/dopo ciascuna fase. Il deploy
+riportato il 2026-12-06 non dimostra l'esito del primo giro misurato.
+
+Prima di proporre una compattazione, confronta dimensione del database
+e pagine già libere, senza riscrivere il file. Nella stessa verifica il
+database occupava 6,1 GiB e le pagine libere circa 2 MiB: non c'era
+abbastanza spazio recuperabile da giustificare la compattazione per
+questo sintomo. Il dato vale per quel campione, non per ogni backup.
 
 ## Procedura per agenti
 
