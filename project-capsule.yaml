@@ -29,6 +29,10 @@ architecture:
     with separate state and fixtures. The daily health metric reuses the full
     database-integrity result. Resource advisories remain separate from Kuma availability.
     The default Kuma configuration uses normal push status for storage alerts.
+    The shipped storage policy leaves expected devices, capacity exemptions and
+    per-volume overrides empty. A host can declare an optional filesystem by UUID.
+    Its absence is informational. While mounted, it follows the global percentage
+    thresholds unless a host-specific capacity policy says otherwise.
   entrypoints:
   - src/fedora_system_monitor/app.py
   - scripts/install.sh
@@ -233,7 +237,7 @@ references:
   megavault: /home/daniele/MegaVault/megavault.sqlite
   c2: Historical-only reference; no dispatch or lifecycle writes.
 freshness:
-  reviewed_commit: f81892d3a1ffe9f194de5c2e11553a09ea3cd355
+  reviewed_commit: de2e100307ccf8a9b6944b5ee656ce89ff295bd9
   watch_paths:
   - src
   - tests
