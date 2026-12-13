@@ -160,16 +160,19 @@ class AlertStorageMixin:
         details: Mapping[str, Any] | None = None,
         message: str | None = None,
         recovered_at: datetime | str | None = None,
+        expected_version: tuple[int, int] | None = None,
     ) -> bool:
-        """Mark the active alert recovered, preserving it as history."""
+        """Preserve history and optionally require the observed row and occurrence count."""
 
         utc, local = self._timestamps(recovered_at)
         with self._transaction() as connection:
             row = connection.execute(
-                "SELECT id, details_json FROM alerts WHERE alert_key = ? AND status = 'active'",
+                "SELECT id, occurrence_count, details_json FROM alerts WHERE alert_key = ? AND status = 'active'",
                 (alert_key,),
             ).fetchone()
             if row is None:
+                return False
+            if expected_version is not None and (row["id"], row["occurrence_count"]) != expected_version:
                 return False
             merged = _json_loads(row["details_json"], {})
             merged.update(details or {})

@@ -382,6 +382,57 @@ def _user_command(operator_user: str, command: list[str]) -> list[str] | None:
     ]
 
 
+def _shell_bus_call(operator: str, *args: str) -> str | None:
+    command = _user_command(operator, [
+        "busctl", "--user", "--auto-start=no", "--timeout=1s", "call", *args,
+    ])
+    if not command:
+        return None
+    reply = _run(command, timeout=2)
+    return str(reply.get("stdout", "")).strip() if reply.get("ok") else None
+
+
+def responsive_replacement_shell(operator: str, last_seen: str, details: Mapping[str, Any]) -> int | None:
+    """Confirm a replacement compositor without starting or restarting a session."""
+    if details.get("component") != "gnome-shell" or details.get("trigger") not in ("pid_changed", "pid_disappeared"):
+        return None
+    try:
+        when = datetime.fromisoformat(last_seen.replace("Z", "+00:00"))
+        if when.tzinfo is None or (_now_utc() - when).total_seconds() < 300:
+            return None
+    except (ValueError, OverflowError):
+        return None
+    if _active_wayland_session(operator) is not True or not _system_state_allows_incident():
+        return None
+    pids = _shell_pids(operator)
+    if len(pids) != 1:
+        return None
+    pid = next(iter(pids))
+    proc = Path("/proc") / str(pid)
+    try:
+        if (proc / "exe").resolve(strict=True).name != "gnome-shell":
+            return None
+        # /proc/PID/stat field 22 is measured in clock ticks since boot.
+        stat = (proc / "stat").read_text().rsplit(")", 1)[1].split()
+        age = time.clock_gettime(time.CLOCK_BOOTTIME) - int(stat[19]) / os.sysconf("SC_CLK_TCK")
+    except (IndexError, OSError, ValueError):
+        return None
+    # A PID-change event can be observed just after the replacement started.
+    previous = details.get("previous_pids")
+    witnessed = (details.get("trigger") == "pid_changed" and details.get("current_pids") == [pid]
+                 and isinstance(previous, list) and bool(previous) and pid not in previous)
+    if age < 300 or (not witnessed and time.time() - age <= when.timestamp()):
+        return None
+    owner = ("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+             "GetConnectionUnixProcessID", "s", "org.gnome.Shell")
+    if _shell_bus_call(operator, *owner) != f"u {pid}":
+        return None
+    if _shell_bus_call(operator, "org.gnome.Shell", "/org/gnome/Shell",
+                       "org.freedesktop.DBus.Peer", "Ping") is None:
+        return None
+    return pid if _shell_bus_call(operator, *owner) == f"u {pid}" else None
+
+
 def _forensic_payload(config: Mapping[str, object], event: Event) -> dict[str, Any]:
     monitor = config.get("monitor") if isinstance(config, Mapping) else {}
     operator_user = str(monitor.get("operator_user") or "daniele") if isinstance(monitor, Mapping) else "daniele"

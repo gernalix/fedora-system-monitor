@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-13 · Fedora Host
+
+- Dopo un cambio di processo, il monitor controlla che GNOME Shell sia stabile
+  da almeno cinque minuti e risponda nella sessione Wayland attiva. Un nuovo
+  guasto durante il controllo tiene aperto l’allarme. La cronologia resta intatta.
+- Quando un sensore rientra, Kuma evita di ripetere come nuovi guasti gli avvisi
+  di Host già segnalati. Le nuove anomalie e gli aumenti di gravità restano visibili.
+
 ## 1.4.0 - 2026-09-19
 
 - Aggiunto watchdog di `gnome-shell`: una scomparsa o sostituzione del PID mentre

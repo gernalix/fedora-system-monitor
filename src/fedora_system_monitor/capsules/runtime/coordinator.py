@@ -48,7 +48,7 @@ from fedora_system_monitor.capsules.context_index import (
     latest_incident,
     sync_context_index,
 )
-from fedora_system_monitor.capsules.graphics_incident import stream_compositor_watch
+from fedora_system_monitor.capsules.graphics_incident import responsive_replacement_shell, stream_compositor_watch
 from fedora_system_monitor.capsules.kuma_admin import DEFAULT_MONITORS, configure_push_monitors, runtime_descriptor
 from fedora_system_monitor.capsules.notifications import (
     endpoint_key,
@@ -237,6 +237,26 @@ def _endpoint_alert_snapshot(db: Database, endpoint: str, config: dict[str, Any]
     return signature, message
 
 
+def _partial_host_recovery(
+    previous: object, current: dict[str, Any], transitions: list[AlertSignal], config: dict[str, Any]
+) -> bool:
+    """A recovery must not announce an unchanged older Host alert as a new outage."""
+    if not current["alerts"] or not isinstance(previous, dict) or previous.get("healthy") is not False:
+        return False
+    if any(signal.active and _category_alert_endpoint(
+        signal.category, signal.name, signal.device_id, config
+    ) == "system" for signal in transitions):
+        return False
+    # Signatures read back from SQLite contain JSON lists instead of tuples.
+    old = previous.get("alerts")
+    if not isinstance(old, list) or not all(
+        isinstance(item, (list, tuple)) and len(item) == 2 and all(isinstance(v, str) for v in item)
+        for item in old
+    ):
+        return False
+    return set(current["alerts"]) < {tuple(item) for item in old}
+
+
 def _flush_transition_notifications(
     db: Database,
     transitions: list[AlertSignal],
@@ -258,6 +278,10 @@ def _flush_transition_notifications(
                         f"endpoint:{endpoint}", {}, namespace="notification"
                     )
                     if previous == signature:
+                        break
+                    if endpoint == "system" and _partial_host_recovery(previous, signature, transitions, config):
+                        # The next real collector heartbeat carries the remaining count.
+                        # Do not synthesize an UP or claim delivery of a notification.
                         break
                     result = send_category_heartbeat(
                         config,
@@ -300,8 +324,13 @@ def _persist_signals(db: Database, signals: Iterable[AlertSignal], config: dict[
             )
             if is_transition:
                 transitions.append(signal)
-        elif db.recover_alert(signal.key, details=signal.details or {}, message=signal.message):
-            transitions.append(signal)
+        else:
+            details = signal.details or {}
+            version = None
+            if signal.source == "compositor_reconciliation":
+                version = (details["observed_alert_id"], details["observed_occurrences"])
+            if db.recover_alert(signal.key, details=details, message=signal.message, expected_version=version):
+                transitions.append(signal)
 
     if not transitions:
         return []
@@ -309,6 +338,35 @@ def _persist_signals(db: Database, signals: Iterable[AlertSignal], config: dict[
 
     _flush_transition_notifications(db, transitions, config)
     return transitions
+
+
+def _compositor_recoveries(db: Database, config: dict[str, Any]) -> list[AlertSignal]:
+    rows = db.query(
+        "SELECT id, occurrence_count, alert_key, category, name, severity, device_id, "
+        "last_seen_utc, details_json FROM alerts WHERE status='active' AND category='graphics' "
+        "AND name='desktop_compositor_failure' AND source='compositor-watch' "
+        "AND device_id='desktop-compositor'"
+    )
+    operator = str(config.get("monitor", {}).get("operator_user") or "daniele")
+    recoveries = []
+    for row in rows:
+        try:
+            details = json.loads(str(row["details_json"]))
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(details, dict):
+            continue
+        pid = responsive_replacement_shell(operator, str(row["last_seen_utc"]), details)
+        if pid is None:
+            continue
+        recoveries.append(AlertSignal(
+            key=row["alert_key"], category=row["category"], name=row["name"], severity=row["severity"],
+            active=False, source="compositor_reconciliation", device_id=row["device_id"],
+            message="Replacement GNOME Shell is stable and responds on the active Wayland session",
+            details={"recovery_source": "responsive_wayland_compositor", "replacement_pid": pid,
+                     "observed_alert_id": row["id"], "observed_occurrences": row["occurrence_count"]},
+        ))
+    return recoveries
 
 
 def _derived_recoveries(
@@ -344,6 +402,11 @@ def _derived_recoveries(
         for row in rows
     ]
     if collector_healthy:
+        if scope == "five_minute" and not any(
+            event.get("category") == "graphics" and event.get("severity") in ("critical", "emergency")
+            for event in event_list
+        ):
+            recoveries.extend(_compositor_recoveries(db, config or {}))
         try:
             current_boot_id = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
         except OSError:
