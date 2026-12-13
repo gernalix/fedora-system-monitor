@@ -32,7 +32,10 @@ class ReplacementShellTests(unittest.TestCase):
         self.bus = stack.enter_context(patch.object(graphics, "_shell_bus_call", side_effect=["u 202", "", "u 202"]))
         self.proc = stack.enter_context(patch.object(graphics, "Path")).return_value.__truediv__.return_value
         self.node = self.proc.__truediv__.return_value
-        self.node.resolve.return_value.name = "gnome-shell"
+        self.command = stack.enter_context(patch.object(graphics, "_user_command", return_value=["verify"]))
+        self.exe = stack.enter_context(patch.object(
+            graphics, "_run", return_value={"ok": True, "stdout": "/usr/bin/gnome-shell"},
+        ))
         self.node.read_text.return_value = "202 (gnome-shell) S " + "0 " * 18 + "100000"
         stack.enter_context(patch.object(graphics.os, "sysconf", return_value=100))
         stack.enter_context(patch.object(graphics.time, "time", return_value=self.clock.timestamp()))
@@ -45,6 +48,21 @@ class ReplacementShellTests(unittest.TestCase):
         self.assertEqual(self.check(), 202)
         self.assertEqual(self.bus.call_count, 3)
         self.session.assert_called_once_with("operator")
+
+    def test_unprivileged_collector_verifies_executable_as_session_owner(self):
+        self.node.resolve.side_effect = PermissionError
+        self.assertEqual(self.check(), 202)
+        self.node.resolve.assert_not_called()
+        self.command.assert_called_once_with("operator", ["/usr/bin/readlink", "-e", str(self.node)])
+        self.exe.assert_called_once_with(["verify"], timeout=2)
+
+    def test_unverified_executable_keeps_the_alert_open(self):
+        for result in ({"ok": False}, {"ok": True, "stdout": "/tmp/gnome-shell"}):
+            self.exe.return_value = result
+            self.assertIsNone(self.check())
+        self.command.return_value = None
+        self.assertIsNone(self.check())
+        self.bus.assert_not_called()
 
     def test_pid_already_attributed_to_the_replacement(self):
         self.uptime.return_value = 4602

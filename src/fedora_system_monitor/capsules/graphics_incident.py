@@ -409,9 +409,15 @@ def responsive_replacement_shell(operator: str, last_seen: str, details: Mapping
         return None
     pid = next(iter(pids))
     proc = Path("/proc") / str(pid)
+    # The collector intentionally has no CAP_SYS_PTRACE. Have the session
+    # owner verify the executable without granting cross-user process access.
+    command = _user_command(operator, ["/usr/bin/readlink", "-e", str(proc / "exe")])
+    if not command:
+        return None
+    identity = _run(command, timeout=2)
+    if not identity.get("ok") or identity.get("stdout") != "/usr/bin/gnome-shell":
+        return None
     try:
-        if (proc / "exe").resolve(strict=True).name != "gnome-shell":
-            return None
         # /proc/PID/stat field 22 is measured in clock ticks since boot.
         stat = (proc / "stat").read_text().rsplit(")", 1)[1].split()
         age = time.clock_gettime(time.CLOCK_BOOTTIME) - int(stat[19]) / os.sysconf("SC_CLK_TCK")
