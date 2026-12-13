@@ -66,7 +66,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "health_reports": {},
     },
     "storage": {
-        "known_labels": ["Ventoy", "VTOYEFI", "VEEAMRE", "Seagate Expansion Drive"],
+        "known_labels": ["Ventoy", "VTOYEFI", "VEEAMRE", "Seagate4TB"],
         "known_model_patterns": ["Samsung Portable SSD T7", "Seagate"],
         "small_filesystem_max_gib": 5.0,
         "small_filesystem_min_free_mib": 128,

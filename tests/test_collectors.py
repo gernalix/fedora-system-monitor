@@ -8,6 +8,7 @@ import unittest
 from unittest import mock
 
 from fedora_system_monitor.capsules.command import CommandResult
+from fedora_system_monitor.capsules.config import load_config
 from fedora_system_monitor.capsules.database import Database
 from fedora_system_monitor.capsules import collectors
 from fedora_system_monitor.capsules.collectors import dnf, periodic, software
@@ -132,6 +133,35 @@ class CollectorTests(unittest.TestCase):
         self.assertEqual(len(metrics), 3)
         self.assertEqual(len({metric["device_id"] for metric in metrics}), 3)
         self.assertEqual(len({metric["details"]["filesystem_id"] for metric in metrics}), 1)
+
+    def test_optional_volume_absence_and_standard_capacity_are_independent(self) -> None:
+        config = load_config(Path(__file__).resolve().parents[1] / "config/fedora-system-monitor.toml")
+        storage = config["storage"]
+        self.assertEqual(storage["expected_devices"], [])
+        self.assertEqual(storage["capacity_alert_exempt_uuids"], [])
+        self.assertEqual(storage["capacity_overrides"], [])
+        storage["expected_devices"] = [{"uuid": "synthetic-ext4", "required": False}]
+        mount = "/mnt/external"
+        for attached in (False, True):
+            nodes = [{"uuid": "synthetic-ext4", "mountpoints": [mount]}] if attached else []
+            listing = command_result(json.dumps({"blockdevices": nodes}))
+            with mock.patch.object(periodic, "external", return_value=listing):
+                result = periodic.collect_expected_mounts("five_minute", config, self.db)
+            metric, = result.metrics
+            self.assertEqual(metric["value"], int(attached))
+            self.assertEqual(metric["severity"], "info")
+
+        mounts = [{"mount_point": mount, "root": "/", "major_minor": "253:9",
+                   "options": "rw", "fstype": "ext4", "source": "/dev/mapper/external"}]
+        for free, severity in ((3999, "info"), (760, "warning"), (360, "critical"), (160, "emergency")):
+            stat = SimpleNamespace(f_blocks=4000, f_bavail=free, f_frsize=1024**3, f_files=100, f_favail=90)
+            with mock.patch.object(periodic, "mount_table", return_value=mounts), \
+                    mock.patch.object(periodic.os, "statvfs", return_value=stat), \
+                    mock.patch.object(periodic, "_filesystem_source_id", return_value="fsuuid:synthetic-ext4"):
+                result = periodic.collect_filesystems("five_minute", config, self.db, all_relevant=True)
+            metric = next(m for m in result.metrics if m["name"] == "filesystem.free_percent")
+            self.assertEqual(metric["details"]["capacity_policy"], "global_percent")
+            self.assertEqual(metric["severity"], severity)
 
     def test_uuid_capacity_override_survives_mount_path_change(self) -> None:
         gib = 1024**3

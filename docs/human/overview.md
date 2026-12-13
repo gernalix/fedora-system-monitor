@@ -171,11 +171,22 @@ campionabili ogni minuto, con query correnti, dettagliate e aggregate orarie.
 Il [recupero risorse interattivo](resource-rescue.md) aggiunge preavvisi PSI,
 scelte confermate sulle app dell'utente e un pannello Chrome con limiti per-tab espliciti.
 
-### Eccezioni per lo spazio libero dei dischi esterni
+### Spazio libero e presenza dei dischi esterni
 
-In `[storage]`, `capacity_alert_exempt_uuids = ["22E02106E020E1B1"]` mantiene le misure dello spazio libero ma esclude i relativi allarmi, anche a disco pieno. La corrispondenza usa l’UUID del filesystem, indipendentemente dal percorso di montaggio, e prevale sulle soglie personalizzate. Gli altri filesystem continuano a usare le proprie soglie.
+S4 può essere scollegato. Quando è montato, il monitor applica le soglie
+standard di spazio libero del 20%, 10% e 5%. Dopo un avviso sotto il 20%,
+il rientro richiede almeno il 22% libero. Restano attivi i controlli sugli
+errori I/O, sullo stato di sola lettura e su SMART.
 
-Per lo stesso volume, `expected_devices = [{ uuid = "22E02106E020E1B1", required = false }]` rende normale anche l’assenza del disco. Errori I/O, SMART e filesystem diventati in sola lettura restano controllati. Per riattivare gli avvisi di spazio basta rimuovere l’UUID dalla lista; per richiedere il disco montato impostare `required = true`.
+Dopo una formattazione, verifica con
+`findmnt -no SOURCE,FSTYPE,UUID --mountpoint /mnt/Seagate4TB` l’UUID del
+filesystem ext4 montato. In `/etc/fedora-system-monitor/config.toml`, nella
+sezione `[storage]`, registra il volume in `expected_devices` con
+`{ uuid = "<UUID ext4>", required = false }`. Conserva gli altri dispositivi.
+Rimuovi le voci del vecchio volume da `capacity_alert_exempt_uuids` e
+`capacity_overrides`. L’UUID del contenitore LUKS identifica un altro livello.
+Convalida con `sudo fedora-system-monitor config-check` e controlla i campioni
+del ciclo successivo. Gli identificatori del singolo host restano locali.
 
 ### Private GNOME notification history
 

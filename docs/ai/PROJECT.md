@@ -120,7 +120,7 @@ FEATURE.telegram_mount_lifecycle=Unmount leaves state untouched;remount under a 
 RISK.http_kuma=Existing Kuma transport is HTTP and exposes push requests to networks on path despite root-only local storage
 RISK.chrome_session=Chrome administrative session expired after provisioning and is not stored or required for runtime pushes
 RISK.rtc=Host RTC localtime caused historical journal realtime discontinuity and cursor identity is therefore canonical for journal import
-RISK.current_host=Seagate filesystem UUID 22E02106E020E1B1 is explicitly exempt from capacity alerts and optional when disconnected by owner choice;Secure Boot is disabled and requires explicit user firmware action
+RISK.current_host=S4 is optional when disconnected and uses ordinary capacity thresholds while mounted. Secure Boot was enabled when the reformatted S4 was verified on Fedora (2026-12-13).
 RISK.smart_bridge=Samsung T7 ASMedia exposes SMART health but not a safe NVMe error-log read and returns incomplete zero-filled extended counters;do not infer full vendor diagnostics
 RISK.backup_capacity=Measured 365-day database projection is about 1.16GB and the configured full-backup retention has an upper bound near 39.3GB before filesystem compression
 ROAD.v1=Maintain compatibility with Fedora and Kuma updates and tune thresholds from observed baselines
@@ -137,7 +137,7 @@ LINK.audit_471852=docs/ai/AUDIT_471852.md
 OPEN.kuma_auth=No manual action is required for runtime pushes; an authenticated Kuma session is required only to edit monitor definitions later
 OPEN.kuma_https=TLS migration remains recommended because the existing instance exposes only HTTP
 OPEN.hardware_incident=Root cause of the 2026-07-09 external NTFS disconnect remains unknown
-OPEN.storage_health=Seagate UUID 22E02106E020E1B1 low-space and absence alerts are disabled by owner choice;capacity readings remain available and independent storage failures still control Kuma Storage
+OPEN.storage_health=The local S4 binding uses the ext4 filesystem UUID with required=false. Free space, read-only state, I/O and SMART alerts remain enabled.
 OPEN.kuma_readback=Remote Kuma SQLite readback is available over oracle-vm SSH;browser/JWT admin session remains unnecessary for runtime verification
 LINK.audit_471853=docs/ai/AUDIT_471853.md
 LINK.audit_962417=docs/ai/AUDIT_962417.md
