@@ -39,6 +39,15 @@ finestre con avvii osservati e senza ulteriori fallimenti. Per un servizio che r
 in esecuzione, FSM può anche verificare due intervalli completi con la stessa
 invocazione attiva, il processo principale presente e il journal senza fallimenti
 o riavvii. Interroga il manager soltanto per i servizi con questo avviso aperto.
+
+Per i job brevi distanziati, anche su boot diversi, lo scanner ricontrolla
+la prima finestra riuscita dell’avviso aperto quando osserva un nuovo avvio.
+Il journal del manager deve confermare la conclusione regolare di due
+invocazioni distinte della stessa unità, una per ciascuna finestra. Un
+fallimento o riavvio nel mezzo, una prova incompleta o il solo trascorrere
+del tempo non consentono questo rientro. La verifica legge al massimo quattro
+eventi pertinenti e non avvia il servizio.
+
 Dopo 15 campioni lo scanner considera anche una crescita di quattro
 volte rispetto alla media mobile della singola unità, con soglie minime di
 20% CPU, 1.500 I/O al minuto, 10 MiB/s e 512 MiB. I limiti espliciti

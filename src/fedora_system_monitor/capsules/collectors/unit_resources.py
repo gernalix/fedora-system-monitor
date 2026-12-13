@@ -22,6 +22,9 @@ RESTART = "5eb03494b6584870a536b337290809b3"
 USAGE = "ae8f7b866b0347b9af31fe1c80b127c0"
 STARTED = "39f53479d3a045ac8e11786248231fbf"
 FAILED = "d9b373ed55a64feb8242e02dbe79a49c"
+SUCCESS = "7ad2d189f7e94e70a38c781354912448"
+JOB_FAILED = "be02cf6855d2428ba40df7e9d022f03d"
+MAX_WINDOW = 180
 LIMITS = {k: v for k, v in DEFAULT_CONFIG["unit_resources"].items() if isinstance(v, (int, float))}
 COMPLETION_METRICS = ("completed_cpu_seconds", "completed_memory_peak_mib")
 RELATIVE_FLOORS = {"cpu_percent": 20, "io_ops_min": 1500, "io_mib_s": 10, "memory_mib": 512}
@@ -127,6 +130,15 @@ def _usage_counter(event, field):
     return value if 0 <= value < 2**64 - 1 else None
 
 
+def journal_identity(event):
+    name = event.get("USER_UNIT")
+    if name and event.get("_SYSTEMD_USER_UNIT") == "init.scope" and event.get("_UID"):
+        return f"user:{event['_UID']}:{name}"
+    if event.get("_PID") == "1" and (name := event.get("UNIT")):
+        return "system:" + name
+    return None
+
+
 def journal_window(config, since, until):
     fields = "MESSAGE_ID,UNIT,USER_UNIT,_UID,_PID,_SYSTEMD_USER_UNIT,CPU_USAGE_NSEC,MEMORY_PEAK"
     # On Fedora's journalctl 262, walking forward with both time bounds
@@ -143,14 +155,8 @@ def journal_window(config, since, until):
     units = {}
     for line in lines:
         event = json.loads(line)
-        name = event.get("USER_UNIT")
-        if name and event.get("_SYSTEMD_USER_UNIT") == "init.scope":
-            identity = f"user:{event['_UID']}:{name}"
-        elif event.get("_PID") == "1" and (name := event.get("UNIT")):
-            identity = "system:" + name
-        else:
-            continue
-        if not name.endswith((".service", ".scope")):
+        identity = journal_identity(event)
+        if not identity or not identity.endswith((".service", ".scope")):
             continue
         counters = units.setdefault(identity, Counter())
         kind = event["MESSAGE_ID"]
@@ -224,10 +230,65 @@ def observe_running_services(config, findings, samples, journal):
                 samples[f"{manager}:{name}"]["running_invocation"] = invocation
 
 
-def assess(config, previous, samples, journal, *, boot, now, wall, skipped):
+def prior_completion_confirmed(config, db, unit, boot, since, until):
+    """Corroborate a previous good window for a sparse, completed job."""
+    try:
+        manager, name = split_unit(unit)
+    except ValueError:
+        return False
+    if not name.endswith(".service"):
+        return False
+    rows = db.query(
+        """SELECT unixepoch(last_seen_utc) AS observed, details_json FROM alerts
+           WHERE alert_key=? AND status='active' AND source='unit_resource_scanner'
+           ORDER BY id DESC LIMIT 1""", (f"service.resource.failed_runs:{unit}",))
+    if not rows:
+        return False
+    seen = rows[0]["observed"]
+    try:
+        proof = json.loads(rows[0]["details_json"])
+        if (not isinstance(proof, dict) or proof.get("value") != 0 or proof.get("samples") != 1
+                or proof.get("active") is not True or not seen or seen >= since):
+            return False
+        prior_boot = proof["boot_id"].replace("-", "")
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return False
+
+    # The manager emits SUCCESS then STARTED (job done) for a completed
+    # oneshot. Require two distinct pairs, including the current window.
+    # Keep failures and restarts in the match so either breaks the sequence.
+    match = (["_PID=1", "UNIT=" + name] if manager == "system" else
+             ["_SYSTEMD_USER_UNIT=init.scope", "_UID=" + manager[5:], "USER_UNIT=" + name])
+    fields = "MESSAGE_ID,INVOCATION_ID,JOB_RESULT,UNIT,USER_UNIT,_PID,_UID,_SYSTEMD_USER_UNIT"
+    cmd = ["journalctl", "--no-pager", "-q", "-o", "json", f"--output-fields={fields}",
+           f"--since=@{seen - MAX_WINDOW - 1}", f"--until=@{until:.6f}", "--reverse", "--lines=4",
+           "_COMM=systemd", *match, *(f"MESSAGE_ID={kind}" for kind in (STARTED, SUCCESS, FAILED, JOB_FAILED, RESTART))]
+    result = external(config, cmd, timeout=2, max_output=16384)
+    if not result.ok or len(result.stdout) >= 16384:
+        return False
+    try:
+        current, done, previous, prior_done = map(json.loads, result.stdout.splitlines())
+        for start, success, expected_boot in ((current, done, boot.replace("-", "")),
+                                              (previous, prior_done, prior_boot)):
+            invocation = start["INVOCATION_ID"]
+            if (start["MESSAGE_ID"] != STARTED or start["JOB_RESULT"] != "done"
+                    or success["MESSAGE_ID"] != SUCCESS or success["INVOCATION_ID"] != invocation
+                    or not re.fullmatch("[0-9a-f]{32}", invocation) or invocation == "0" * 32
+                    or start["_BOOT_ID"] != expected_boot or success["_BOOT_ID"] != expected_boot
+                    or any(journal_identity(event) != unit for event in (start, success))):
+                return False
+        latest = int(current["__REALTIME_TIMESTAMP"]) / 1e6
+        earlier = int(previous["__REALTIME_TIMESTAMP"]) / 1e6
+        return (previous["INVOCATION_ID"] != current["INVOCATION_ID"]
+                and seen - MAX_WINDOW <= earlier < seen + 1 and earlier <= since < latest <= until)
+    except (KeyError, TypeError, ValueError, AttributeError, OverflowError):
+        return False
+
+
+def assess(config, previous, samples, journal, *, boot, now, wall, skipped, prior_completions=()):
     same_boot = boot == previous.get("boot")
     elapsed = now - previous.get("mono", now)
-    continuous = same_boot and 20 <= elapsed <= 180
+    continuous = same_boot and 20 <= elapsed <= MAX_WINDOW
     prior = previous.get("samples", {}) if continuous else {}
     policy = config.get("unit_resources", {})
     old_findings = previous.get("findings", {})
@@ -306,6 +367,8 @@ def assess(config, previous, samples, journal, *, boot, now, wall, skipped):
             if ((key in RELATIVE_FLOORS and snapshot.get("inode") != previous_sample.get("inode"))
                     or (key == "memory_mib" and memory_changed)):
                 run = 0
+            if key == "failed_runs" and calm and unit in prior_completions:
+                run = -1
             if hot:
                 run = max(run, 0) + 1
             elif calm:
@@ -325,6 +388,8 @@ def assess(config, previous, samples, journal, *, boot, now, wall, skipped):
                            "window_seconds": round(elapsed, 2), "boot_id": boot}
                 if absent_gauge:
                     details["observation"] = "absent_cgroup_and_quiet_journal"
+                if key == "failed_runs" and unit in prior_completions:
+                    details["observation"] = "two_completed_jobs"
                 if key == "memory_mib" and "memory" in snapshot:
                     details["memory_total_mib"] = round(snapshot["memory"] / 1048576, 2)
                     details["memory_basis"] = "minus_clean_inactive" if MEMORY_ADJUSTED in snapshot else "total"
@@ -379,12 +444,22 @@ def collect_unit_resources(scope, config, db):
     elapsed = now - previous.get("mono", now)
     since = previous.get("wall", wall)
     journal = None
-    expected = previous.get("boot") == boot and 20 <= elapsed <= 180 and abs(wall - since - elapsed) < 2
+    confirmed = set()
+    expected = previous.get("boot") == boot and 20 <= elapsed <= MAX_WINDOW and abs(wall - since - elapsed) < 2
     if expected:
         journal = journal_window(config, since + .000001, wall)
         if journal is not None:
             observe_running_services(config, prior_findings, samples, journal)
-    result, state = assess(config, previous, samples, journal, boot=boot, now=now, wall=wall, skipped=skipped)
+            deadline = time.monotonic() + 2
+            for unit, activity in journal.items():
+                failure = prior_findings.get(unit, {}).get("failed_runs", {})
+                if (failure.get("open") and failure.get("run") != -1 and unit not in samples
+                        and activity.get("starts") == 1 and not activity.get("failed_runs")
+                        and not activity.get("restarts") and time.monotonic() < deadline
+                        and prior_completion_confirmed(config, db, unit, boot, since, wall)):
+                    confirmed.add(unit)
+    result, state = assess(config, previous, samples, journal, boot=boot, now=now, wall=wall,
+                           skipped=skipped, prior_completions=confirmed)
     if not samples or (expected and journal is None):
         result.errors.append("unit resource accounting incomplete: cgroups or manager journal unavailable")
     db.set_state(STATE, state, namespace="collector")

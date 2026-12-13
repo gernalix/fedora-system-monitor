@@ -30,6 +30,34 @@ class FastHeartbeatTests(unittest.TestCase):
             coordinator._flush_transition_notifications(db, [transition], config)
             send.assert_not_called()
 
+    def test_resource_failures_keep_manager_boundaries_for_standalone_reports(self):
+        reports = {'user:worker:daily.service': {'standalone': True},
+                   'batch.service': {'standalone': True},
+                   'user:other.service': {'standalone': False}}
+        config = {'services': {'health_reports': reports}}
+        name = 'service.resource.failed_runs'
+        db = Mock()
+        with patch.object(coordinator, 'operator_identity', return_value=('operator', Path('/home/operator'), 1000)):
+            for unit in ('user:1000:worker:daily.service', 'system:batch.service'):
+                failure = {'category': 'service', 'name': name, 'device_id': unit,
+                           'alert_key': unit, 'severity': 'warning'}
+                db.active_alerts.return_value = [failure]
+                self.assertEqual(coordinator._endpoint_alert_snapshot(db, 'services', config)[0],
+                                 {'healthy': True, 'alerts': []})
+                transition = Mock(category='service', device_id='systemd-unit:' + unit)
+                transition.name = name
+                with patch.object(coordinator, 'send_category_heartbeat') as send:
+                    coordinator._flush_transition_notifications(db, [transition], config)
+                    send.assert_not_called()
+            for unit in ('user:1001:worker:daily.service', 'user:1000:other.service', 'user:1000:batch.service',
+                         'system:worker:daily.service', 'system:user:worker:daily.service', 'user:x:batch.service',
+                         'system:other.service'):
+                with self.subTest(unit=unit):
+                    self.assertEqual(coordinator._category_alert_endpoint('service', name, unit, config), 'services')
+        with patch.object(coordinator, 'operator_identity', return_value=('missing', Path('/tmp'), -1)):
+            self.assertEqual(coordinator._category_alert_endpoint('service', name, 'user:1000:worker:daily.service',
+                                                                 config), 'services')
+
     def test_resource_advisories_do_not_change_service_availability(self):
         advisory = {'category': 'service', 'name': 'service.resource.completed_cpu_seconds',
                     'device_id': 'system:example.service', 'alert_key': 'cpu',
@@ -58,8 +86,10 @@ class FastHeartbeatTests(unittest.TestCase):
             db.active_alerts.return_value = [
                 {'category': 'storage', 'name': 'filesystem_read_only'},
                 {'category': 'service', 'name': 'service.resource.memory_mib'},
+                {'category': 'service', 'name': 'service.resource.failed_runs', 'device_id': 'system:batch.service'},
             ]
-            config = {'monitor': {'lock_path': str(root / 'collector.lock')}}
+            config = {'monitor': {'lock_path': str(root / 'collector.lock')},
+                      'services': {'health_reports': {'batch.service': {'standalone': True}}}}
             run = stack.enter_context(patch.object(coordinator, '_run_isolated_scope',
                 side_effect=lambda args, scope, config, db:
                     {'scope': scope, 'outcome': 'ok', 'duration_ms': 1}))

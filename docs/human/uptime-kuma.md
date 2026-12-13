@@ -177,4 +177,7 @@ monitor mantengono il comportamento esistente.
 Per un servizio che ha già un proprio endpoint attivo, `standalone = true`
 nella stessa tabella mantiene gli alert nello storico Fedora e li esclude
 dal monitor aggregato Fedora Services. Il monitor dedicato continua a ricevere
-lo stato dell'unità e il resoconto.
+lo stato dell'unità e il resoconto. La stessa regola si applica agli avvisi
+dello scanner delle risorse. Per un report `user:` deve coincidere anche
+l'UID dell'operatore configurato. I guasti dei servizi omonimi di altri
+utenti restano visibili nel monitor aggregato.

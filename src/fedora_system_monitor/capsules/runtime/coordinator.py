@@ -20,8 +20,9 @@ from zoneinfo import ZoneInfo
 from fedora_system_monitor import __version__
 from fedora_system_monitor.capsules.alerting import AlertSignal, evaluate_event_alerts, evaluate_metric_alerts, storage_alert_ignored
 from fedora_system_monitor.capsules.collectors import CADENCE_SECONDS, CollectionResult, collect_scope
+from fedora_system_monitor.capsules.collectors.common import operator_identity
 from fedora_system_monitor.capsules.collectors.system import collect_db_check, database_integrity_records
-from fedora_system_monitor.capsules.collectors.unit_resources import COMPLETION_METRICS, RELATIVE_FLOORS
+from fedora_system_monitor.capsules.collectors.unit_resources import COMPLETION_METRICS, RELATIVE_FLOORS, split_unit
 from fedora_system_monitor.capsules.command import (
     LockUnavailable,
     configure_logging,
@@ -198,6 +199,19 @@ def _category_alert_endpoint(
         if name in SERVICE_RESOURCE_ADVISORIES:
             return None
         identity = (device_id or "").removeprefix("systemd-unit:")
+        # Resource identities include the manager. Reports use a bare
+        # system name or user:<name> for the configured operator only.
+        if name.startswith("service.resource."):
+            try:
+                manager, unit = split_unit(identity)
+            except ValueError:
+                return endpoint
+            if manager == "system" and not unit.startswith("user:"):
+                identity = unit
+            elif manager == f"user:{operator_identity(config)[2]}":
+                identity = "user:" + unit
+            else:
+                return endpoint
         report = config.get("services", {}).get("health_reports", {}).get(identity, {})
         if report.get("standalone") is True:
             return None

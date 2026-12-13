@@ -275,6 +275,98 @@ class UnitResources(unittest.TestCase):
                 self.assertIn(option, command)
 
 
+class SparseJobRecovery(unittest.TestCase):
+    unit = "system:batch.service"
+    boot = "2" * 32
+    old_boot = "1" * 32
+
+    def setUp(self):
+        self.proof = {"active": True, "samples": 1, "value": 0, "boot_id": self.old_boot}
+        self.db = Mock()
+        self.db.query.return_value = [{"details_json": json.dumps(self.proof), "observed": 1100}]
+        self.events = []
+        for boot, invocation, ts in [(self.boot, "a", 87500), (self.old_boot, "b", 1080)]:
+            common = {"UNIT": "batch.service", "_PID": "1", "INVOCATION_ID": invocation * 32,
+                      "_BOOT_ID": boot, "__REALTIME_TIMESTAMP": str(ts * 1000000)}
+            self.events += [dict(common, MESSAGE_ID=scanner.STARTED, JOB_RESULT="done"),
+                            dict(common, MESSAGE_ID=scanner.SUCCESS)]
+
+    def verify(self, events, unit=None, ok=True):
+        response = SimpleNamespace(ok=ok, stdout="\n".join(map(json.dumps, events)))
+        with patch.object(scanner, "external", return_value=response) as call:
+            result = scanner.prior_completion_confirmed({}, self.db, unit or self.unit, self.boot, 87460, 87520)
+        return result, call
+
+    def test_completed_jobs_checked_in_distinct_windows_across_boots(self):
+        confirmed, call = self.verify(self.events)
+        self.assertTrue(confirmed)
+        command = call.call_args.args[1]
+        self.assertNotIn("-b", command)
+        for option in ("--reverse", "--lines=4", "_COMM=systemd", "UNIT=batch.service", "_PID=1",
+                       "MESSAGE_ID=" + scanner.RESTART, "MESSAGE_ID=" + scanner.FAILED,
+                       "MESSAGE_ID=" + scanner.JOB_FAILED):
+            self.assertIn(option, command)
+        self.assertEqual(call.call_args.kwargs, {"timeout": 2, "max_output": 16384})
+        user_events = [{**event, "_PID": "45", "_UID": "1000", "USER_UNIT": "batch.service",
+                        "_SYSTEMD_USER_UNIT": "init.scope"} for event in self.events]
+        confirmed, call = self.verify(user_events, "user:1000:batch.service")
+        self.assertTrue(confirmed)
+        self.assertIn("_UID=1000", call.call_args.args[1])
+        self.assertFalse(self.verify(user_events, "user:1001:batch.service")[0])
+
+    def test_rejects_disconnected_or_incomplete_evidence(self):
+        self.assertFalse(self.verify(self.events, ok=False)[0])
+        self.assertFalse(self.verify(self.events[:3])[0])
+        self.assertFalse(self.verify([*self.events, self.events[0]])[0])
+        self.assertFalse(self.verify(self.events[:2] * 2)[0])
+        for index, field, value in [
+                (0, "JOB_RESULT", "failed"), (0, "__REALTIME_TIMESTAMP", "87460000000"),
+                (2, "__REALTIME_TIMESTAMP", "1190000000"), (2, "_BOOT_ID", self.boot),
+                (2, "UNIT", "other.service"), (0, "_PID", "2"), (3, "INVOCATION_ID", "c" * 32),
+                (1, "MESSAGE_ID", scanner.RESTART), (2, "MESSAGE_ID", scanner.FAILED)]:
+            with self.subTest(index=index, field=field, value=value):
+                events = self.events.copy()
+                events[index] = {**events[index], field: value}
+                self.assertFalse(self.verify(events)[0])
+        duplicate = [*self.events[:2], *[dict(row, INVOCATION_ID="a" * 32) for row in self.events[2:]]]
+        self.assertFalse(self.verify(duplicate)[0])
+        for proof in ("invalid", "null", json.dumps({**self.proof, "value": 1})):
+            self.db.query.return_value = [{"details_json": proof, "observed": 1100}]
+            confirmed, call = self.verify(self.events)
+            self.assertFalse(confirmed)
+            call.assert_not_called()
+
+    def test_only_a_new_clean_start_can_use_history(self):
+        for activity, proof, expected in [
+                ({}, True, []), ({"restarts": 1}, True, []), ({"failed_runs": 1}, True, [True]),
+                ({"starts": 1, "failed_runs": 1}, True, [True]), ({"starts": 1, "restarts": 1}, True, [True]),
+                ({"starts": 1}, False, [True]), ({"starts": 1}, True, [False])]:
+            with self.subTest(activity=activity, proof=proof):
+                history = self.db.query.return_value
+                db = Mock()
+                db.get_state.return_value = {"boot": self.boot, "wall": 87460, "mono": 2000,
+                    "findings": {self.unit: {"failed_runs": {"open": True, "run": 0}}}}
+                db.query.side_effect = [[{"device_id": self.unit, "name": "service.resource.failed_runs"}], history]
+                journal = {self.unit: activity} if activity else {}
+                response = SimpleNamespace(ok=proof, stdout="\n".join(map(json.dumps, self.events)))
+                with (patch.object(scanner, "BOOT") as boot,
+                      patch.object(scanner.time, "clock_gettime", return_value=2060),
+                      patch.object(scanner.time, "time", return_value=87520),
+                      patch.object(scanner, "read_cgroups", return_value=({"system:other.service": {"inode": 1}}, 0)),
+                      patch.object(scanner, "journal_window", return_value=journal),
+                      patch.object(scanner, "operator_identity", return_value=("u", Path("/tmp"), 1000)),
+                      patch.object(scanner.unit_repairs, "in_fast_service", return_value=False),
+                      patch.object(scanner, "external", return_value=response) as call):
+                    boot.read_text.return_value = self.boot
+                    result = scanner.collect_unit_resources("minute", {}, db)
+                rows = [m["details"] for m in result.metrics if m["name"] == "service.resource.failed_runs"]
+                self.assertEqual([r["active"] for r in rows], expected)
+                self.assertEqual(call.call_count, int(activity == {"starts": 1}))
+                if expected == [False]:
+                    self.assertEqual(rows[0]["samples"], 2)
+                    self.assertEqual(rows[0]["observation"], "two_completed_jobs")
+
+
 class RepairRouting(unittest.TestCase):
     def test_one_repair_then_separate_recovery(self):
         from fedora_system_monitor.capsules.collectors import unit_repairs
