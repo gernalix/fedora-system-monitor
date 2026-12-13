@@ -28,6 +28,7 @@ architecture:
     The opt-in read receipt timer and service track a specific outgoing Telegram message
     with separate state and fixtures. The daily health metric reuses the full
     database-integrity result. Resource advisories remain separate from Kuma availability.
+    The default Kuma configuration uses normal push status for storage alerts.
   entrypoints:
   - src/fedora_system_monitor/app.py
   - scripts/install.sh
@@ -232,7 +233,7 @@ references:
   megavault: /home/daniele/MegaVault/megavault.sqlite
   c2: Historical-only reference; no dispatch or lifecycle writes.
 freshness:
-  reviewed_commit: 8476b02e3fcb92f55208285aaeca59d7d5095f6b
+  reviewed_commit: f81892d3a1ffe9f194de5c2e11553a09ea3cd355
   watch_paths:
   - src
   - tests
