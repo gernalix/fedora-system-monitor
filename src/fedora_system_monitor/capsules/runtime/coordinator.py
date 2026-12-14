@@ -590,6 +590,7 @@ def _derived_recoveries(
                         },
                     )
                 )
+    active_services: dict[str, str] | None = None
     for metric in metrics:
         if metric.get("name") != "service.active":
             continue
@@ -598,14 +599,19 @@ def _derived_recoveries(
         if not healthy:
             continue
         key = f"service.active:{metric.get('device_id') or 'host'}"
-        active = db.query("SELECT severity FROM alerts WHERE alert_key=? AND status='active'", (key,))
-        if active:
+        if active_services is None:
+            active_services = {
+                row["alert_key"]: row["severity"] for row in db.query(
+                    "SELECT alert_key,severity FROM alerts WHERE status='active' AND alert_key GLOB 'service.active:*'"
+                )
+            }
+        if key in active_services:
             recoveries.append(
                 AlertSignal(
                     key=key,
                     category="service",
                     name="systemd_unit_failed",
-                    severity=active[0]["severity"],
+                    severity=active_services[key],
                     active=False,
                     message="systemd service is healthy",
                     source="systemd",
@@ -748,7 +754,7 @@ def _run_scope(scope: str, config: dict[str, Any], db: Database) -> dict[str, An
     cadence = CADENCE_SECONDS.get(scope, 3600)
     if cadence <= 0:
         cadence = 3600
-    run_id = db.start_collector_run(scope, cadence_seconds=cadence)
+    run_id = db.start_collector_run(scope, cadence_seconds=cadence, details={"coordinator_pid": os.getppid()})
     metrics_inserted = events_inserted = 0
     maintenance: dict[str, Any] = {}
     try:
@@ -767,7 +773,9 @@ def _run_scope(scope: str, config: dict[str, Any], db: Database) -> dict[str, An
             db.insert_hardware_snapshot(result.hardware_inventory)
         if result.software_inventory:
             db.insert_software_snapshot(result.software_inventory)
-        signals = evaluate_metric_alerts(result.metrics, config, db.get_state, db.set_state)
+        # Do not hold the write lock across commands, notifications or recovery queries.
+        with db.alert_condition_batch() as (read_state, write_state):
+            signals = evaluate_metric_alerts(result.metrics, config, read_state, write_state)
         signals.extend(evaluate_event_alerts(result.events))
         signals.extend(
             _derived_recoveries(
@@ -927,13 +935,35 @@ def _run_isolated_scope(args: argparse.Namespace, scope: str, config: dict[str, 
         return _daily_journal_receipt(persisted) if journal_receipt else persisted
     reason = "collector deadline exceeded" if result.timed_out else "collector subprocess failed"
     diagnostics = _subprocess_diagnostics(result)
-    db.record_collector_run(
-        scope,
-        cadence_seconds=max(1, CADENCE_SECONDS.get(scope, 3600)),
-        outcome="error",
-        error_message=reason,
-        details={"isolated": True, "subprocess": diagnostics},
-    )
+    # run_command has reaped the timed-out child. Only finish its own
+    # unambiguous attempt under the scope lock. Count any committed samples.
+    interrupted = db.query(
+        """
+        SELECT r.id,
+               (SELECT COUNT(*) FROM periodic_metrics WHERE collector_run_id=r.id) AS metrics,
+               (SELECT COUNT(*) FROM events WHERE collector_run_id=r.id) AS events
+        FROM collector_runs r
+        WHERE r.name=? AND r.id>? AND r.outcome='running'
+          AND json_extract(r.details_json,'$.coordinator_pid')=?
+        LIMIT 2
+        """,
+        (scope, boundary_id, os.getpid()),
+    ) if result.timed_out else []
+    details = {"isolated": True, "subprocess": diagnostics}
+    metrics = events = 0
+    if len(interrupted) == 1:
+        run = interrupted[0]
+        metrics, events = int(run["metrics"]), int(run["events"])
+        db.finish_collector_run(run["id"], outcome="error", error_message=reason,
+                                metrics_inserted=metrics, events_inserted=events, details=details)
+    else:
+        db.record_collector_run(
+            scope,
+            cadence_seconds=max(1, CADENCE_SECONDS.get(scope, 3600)),
+            outcome="error",
+            error_message=reason,
+            details=details,
+        )
     event = {
         "category": "collector",
         "name": "collector_timeout" if result.timed_out else "collector_failure",
@@ -944,8 +974,10 @@ def _run_isolated_scope(args: argparse.Namespace, scope: str, config: dict[str, 
         "error_message": reason,
         "dedup_key": f"collector:{scope}:{'timeout' if result.timed_out else 'failure'}",
     }
-    db.insert_events(event, dedup_window_seconds=300)
-    return {"scope": scope, "outcome": "error", "duration_ms": result.duration_ms, "metrics": 0, "events": 1, "hardware_inventory": 0, "software_inventory": 0, "errors": [reason], "alert_transitions": 0, "maintenance": {}, "subprocess": diagnostics}
+    events += db.insert_events(event, dedup_window_seconds=300)
+    return {"scope": scope, "outcome": "error", "duration_ms": result.duration_ms,
+            "metrics": metrics, "events": events, "hardware_inventory": 0, "software_inventory": 0,
+            "errors": [reason], "alert_transitions": 0, "maintenance": {}, "subprocess": diagnostics}
 
 
 def _latest_collector_run_id(db: Database, scope: str) -> int:
@@ -1135,7 +1167,11 @@ def _collect_command_with_kuma_snapshot(args: argparse.Namespace, config: dict[s
         heartbeat_categories.add("software")
     if any(scope in scopes for scope in ("hourly", "daily", "weekly")):
         heartbeat_categories.add("storage")
-    failed = any(item["outcome"] == "error" for item in results)
+    failures = [
+        f"{item.get('scope', 'unknown')} " + ("timeout" if item.get("subprocess", {}).get("timed_out") else "error")
+        for item in results if item["outcome"] == "error"
+    ]
+    collection = "collector failed (" + ", ".join(failures) + ")" if failures else "collectors complete"
     duration = sum(int(item["duration_ms"]) for item in results)
     heartbeats = []
     for category in sorted(heartbeat_categories):
@@ -1143,8 +1179,8 @@ def _collect_command_with_kuma_snapshot(args: argparse.Namespace, config: dict[s
         heartbeat = send_category_heartbeat(
             config,
             category,
-            healthy=not failed and (active == 0 or category == "system"),
-            message=f"{category}: collectors complete; active alerts={active}",
+            healthy=not failures and (active == 0 or category == "system"),
+            message=f"{category}: {collection}; active alerts={active}",
             ping_ms=duration,
         )
         heartbeats.append(heartbeat.__dict__)

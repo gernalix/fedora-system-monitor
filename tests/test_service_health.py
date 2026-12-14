@@ -26,6 +26,113 @@ class _DB:
 
 
 class ServiceHealthTests(unittest.TestCase):
+    def test_latest_rows_keep_stale_units_and_skip_older_samples(self):
+        from fedora_system_monitor.capsules.database import Database
+        from fedora_system_monitor.capsules.service_health import _LATEST_SERVICES
+
+        db = Database(":memory:")
+        self.addCleanup(db.close)
+        self.assertEqual(db.query(_LATEST_SERVICES), [])
+        fixture = [
+            ("user:job.service", 1), ("job.service", 1), (None, 1),
+            ("user:job.service", 0), ("z.service", 0), ("job.service", 0),
+        ]
+        db.insert_metrics([{"category": "service", "name": "service.active", "value": value,
+                            "device_id": unit} for unit, value in fixture], cadence_seconds=60)
+        db.insert_metrics({"category": "service", "name": "other", "value": 1,
+                           "device_id": "job.service"}, cadence_seconds=60)
+        rows = db.query(_LATEST_SERVICES)
+        self.assertEqual([(row["device_id"], row["value"]) for row in rows],
+                         [("job.service", 0), ("user:job.service", 0), ("z.service", 0)])
+        plan = " ".join(row["detail"] for row in db.query("EXPLAIN QUERY PLAN " + _LATEST_SERVICES))
+        self.assertGreaterEqual(plan.count("idx_metrics_service_latest"), 3)
+        self.assertNotIn("SCAN periodic_metrics", plan)
+
+    def _push_activation(self, *, user=True, overrides=None, proof=None,
+                         failed=False, stale=False, ok=True, policy=300):
+        from fedora_system_monitor.capsules import service_health
+
+        now = datetime(2026, 12, 14, 4, 0, tzinfo=timezone.utc)
+        unit = "fixture.service"
+        identity = "user:" + unit if user else unit
+        details = dict(unit=unit, scope="user" if user else "system", type="oneshot",
+                       active_state="activating", sub_state="start", load_state="loaded",
+                       running_oneshot=True, result="success", restart_loop=False,
+                       freshness_ok=False, freshness_seconds=300, last_success_age_seconds=310,
+                       activation_sample_us=990_000_000)
+        details.update(overrides or {})
+        status = dict(Id=unit, LoadState="loaded", ActiveState="inactive", SubState="dead",
+                      Type="oneshot", Result="success", ExecMainCode=1, ExecMainStatus=0, NRestarts=0,
+                      ExecMainExitTimestampMonotonic=995_000_000, InactiveEnterTimestampMonotonic=996_000_000)
+        status.update(proof or {})
+        response = mock.Mock(ok=ok, stdout="\n".join(f"{k}={v}" for k, v in status.items()))
+        row = {"device_id": identity, "value": 0, "details_json": json.dumps(details),
+               "timestamp_utc": (now - timedelta(seconds=181 if stale else 8)).isoformat()}
+        config = {"services": {"freshness_seconds": {identity: policy}}}
+        with (
+            mock.patch.object(service_health, "configured_push_keys", return_value={service_monitor_key(identity)}),
+            mock.patch.object(service_health, "send_named_heartbeat") as send,
+            mock.patch.object(service_health, "external", return_value=response) as system,
+            mock.patch.object(service_health, "operator_external", return_value=response) as operator,
+            mock.patch.object(service_health.time, "monotonic_ns", return_value=1_000_000_000_000),
+        ):
+            send_service_heartbeats(config, _DB([row]), now=now, collector_failed=failed)
+        send.assert_called_once()
+        query, unused = (operator, system) if user else (system, operator)
+        unused.assert_not_called()
+        if query.called:
+            query.assert_called_once()
+            args = query.call_args.args[1]
+            self.assertEqual(args[-2:], ["--", unit])
+            self.assertEqual("--user" in args, user)
+            self.assertEqual(query.call_args.kwargs["timeout"], 2)
+        self.assertEqual(json.loads(row["details_json"]), details)
+        return send.call_args.kwargs, query.called
+
+    def test_expired_activation_requires_new_same_manager_completion(self):
+        for user in (True, False):
+            with self.subTest(user=user):
+                sent, checked = self._push_activation(user=user)
+                self.assertTrue(checked)
+                self.assertTrue(sent["healthy"])
+                self.assertIn("success confirmed after sampling", sent["message"])
+        post, _ = self._push_activation(overrides={"sub_state": "start-post"},
+                                        proof={"ExecMainExitTimestampMonotonic": 985_000_000})
+        self.assertTrue(post["healthy"])
+
+    def test_completion_must_be_current_successful_and_unambiguous(self):
+        for proof in (dict(Id="other.service"), dict(Type="simple"), dict(LoadState="masked"),
+                      dict(ActiveState="activating"), dict(SubState="start"), dict(Result="timeout"),
+                      dict(ExecMainCode=2), dict(ExecMainStatus=1), dict(NRestarts=1),
+                      dict(ExecMainExitTimestampMonotonic=0), dict(ExecMainExitTimestampMonotonic="bad"),
+                      dict(ExecMainExitTimestampMonotonic=980_000_000),
+                      dict(InactiveEnterTimestampMonotonic=985_000_000),
+                      dict(InactiveEnterTimestampMonotonic=1_100_000_000), dict(Unexpected="1")):
+            with self.subTest(proof=proof):
+                sent, checked = self._push_activation(proof=proof)
+                self.assertTrue(checked)
+                self.assertFalse(sent["healthy"])
+        sent, _ = self._push_activation(ok=False)
+        self.assertFalse(sent["healthy"])
+        sent, _ = self._push_activation(overrides={"sub_state": "start-post"},
+                                        proof={"ExecMainExitTimestampMonotonic": 699_000_000})
+        self.assertFalse(sent["healthy"])
+
+    def test_do_not_recheck_failed_or_untrusted_samples(self):
+        for options in (dict(failed=True), dict(stale=True), dict(policy=600),
+                        *[dict(overrides=changes) for changes in (
+                            dict(result="failed"), dict(restart_loop=True), dict(unit="*.service"),
+                            dict(scope="system"), dict(activation_sample_us=None),
+                            dict(load_state="not-found"), dict(running_oneshot=False),
+                            dict(sub_state="auto-restart"), dict(active_state="failed"))]):
+            with self.subTest(options=options):
+                sent, checked = self._push_activation(**options)
+                self.assertFalse(sent["healthy"])
+                self.assertFalse(checked)
+        sent, checked = self._push_activation(overrides={"freshness_ok": True})
+        self.assertTrue(sent["healthy"])
+        self.assertFalse(checked)
+
     def test_concurrent_senders_share_one_vault_read_and_refresh_next_collection(self):
         from threading import Barrier
         from fedora_system_monitor.capsules import notifications

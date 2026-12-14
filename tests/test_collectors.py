@@ -331,7 +331,10 @@ ExecMainExitTimestampMonotonic=0
                 self.assertEqual(metric["details"]["last_success_age_seconds"], 900.0)
                 self.assertEqual(metric["severity"], "info")
                 self.assertEqual(metric["value"], 0)
-        self.assertFalse(self._observe_user_job(now=5501)[1])
+        self.assertNotIn("activation_sample_us", metric["details"])
+        expired, healthy = self._observe_user_job(now=5501)
+        self.assertFalse(healthy)
+        self.assertGreater(expired["details"]["activation_sample_us"], 0)
 
     def test_start_pre_without_previous_success_or_with_wrong_manager_stays_down(self):
         self.db.set_state("services.runtime", {

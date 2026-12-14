@@ -668,6 +668,7 @@ def collect_services(scope: str, config: Mapping[str, Any], db: object) -> Colle
 
     properties = "--property=Id,LoadState,ActiveState,SubState,UnitFileState,Type,Result,NRestarts,Triggers,ExecMainExitTimestampMonotonic"
     blocks: list[tuple[dict[str, str], str]] = []
+    sample_us = time.monotonic_ns() // 1000
     if units:
         status = external(config, ["systemctl", "show", properties, "--", *units])
         if status.ok:
@@ -773,6 +774,7 @@ def collect_services(scope: str, config: Mapping[str, Any], db: object) -> Colle
                     "restart_loop": restart_loop,
                     "successful_inactive_oneshot": successful_oneshot,
                     "running_oneshot": running_oneshot,
+                    **({"activation_sample_us": sample_us} if running_oneshot and freshness_ok is False else {}),
                     "freshness_seconds": freshness_seconds,
                     "last_success_age_seconds": (
                         round(last_success_age_seconds, 3) if last_success_age_seconds is not None else None

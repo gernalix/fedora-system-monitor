@@ -251,6 +251,68 @@ class AppTests(unittest.TestCase):
             self.assertEqual(payload["hardware_inventory"], 17)
             self.assertEqual([row["outcome"] for row in rows], ["partial"])
 
+    def test_worker_timeout_updates_only_its_own_run_and_keeps_committed_counts(self):
+        import os
+
+        db = Database(":memory:")
+        self.addCleanup(db.close)
+        own = {"coordinator_pid": os.getpid()}
+        old = db.start_collector_run("minute", details=own)
+        ids = {}
+        def timeout(*args, **kwargs):
+            ids["other"] = db.start_collector_run("minute", details={"coordinator_pid": 0})
+            ids["current"] = db.start_collector_run("minute", details=own)
+            db.insert_metrics({"name": "test", "category": "system", "value": 1},
+                              collector_run_id=ids["current"])
+            db.insert_events({"name": "test", "category": "system", "source": "test"},
+                             collector_run_id=ids["current"])
+            return CommandResult((), 124, "", "", 45000, timed_out=True)
+
+        with patch("fedora_system_monitor.capsules.runtime.coordinator.run_command", timeout):
+            result = _run_isolated_scope(Namespace(config=self.config), "minute", {}, db)
+        self.assertEqual((result["outcome"], result["metrics"], result["events"]), ("error", 1, 2))
+        rows = db.query("SELECT id,outcome,metrics_inserted,events_inserted,details_json FROM collector_runs ORDER BY id")
+        self.assertEqual([(r["id"], r["outcome"]) for r in rows],
+                         [(old, "running"), (ids["other"], "running"), (ids["current"], "error")])
+        self.assertEqual((rows[-1]["metrics_inserted"], rows[-1]["events_inserted"]), (1, 1))
+        self.assertTrue(json.loads(rows[-1]["details_json"])["subprocess"]["timed_out"])
+        self.assertEqual(len(db.query("SELECT id FROM periodic_metrics")), 1)
+
+    def test_timeout_never_finishes_ambiguous_attempts(self):
+        import os
+
+        db = Database(":memory:")
+        self.addCleanup(db.close)
+        def timeout(*args, **kwargs):
+            for _ in range(2):
+                db.start_collector_run("minute", details={"coordinator_pid": os.getpid()})
+            return CommandResult((), 124, "", "", 45000, timed_out=True)
+        with patch("fedora_system_monitor.capsules.runtime.coordinator.run_command", timeout):
+            result = _run_isolated_scope(Namespace(config=self.config), "minute", {}, db)
+        self.assertEqual(result["outcome"], "error")
+        self.assertEqual([r["outcome"] for r in db.query("SELECT outcome FROM collector_runs ORDER BY id")],
+                         ["running", "running", "error"])
+
+    def test_service_recovery_snapshot_requires_exact_identity_and_positive_state(self):
+        db = Database(":memory:")
+        self.addCleanup(db.close)
+        for identity in ("user:a.service", "a.service", "b.service", "c.service"):
+            db.open_alert_transition("service.active:" + identity, category="service", severity="critical",
+                                     name="systemd_unit_failed", source="systemd", device_id=identity, message="test")
+        metrics = [
+            {"name": "service.active", "device_id": "user:a.service", "value": 1},
+            {"name": "service.active", "device_id": "b.service", "value": 0,
+             "details": {"successful_inactive_oneshot": True}},
+            {"name": "service.active", "device_id": "c.service", "value": 0,
+             "details": {"running_oneshot": True}},
+            {"name": "service.active", "device_id": "other.service", "value": 1},
+        ]
+        with patch.object(db, "query", wraps=db.query) as query:
+            closed = _derived_recoveries(db, [], metrics)
+        self.assertEqual([(c.device_id, c.severity) for c in closed],
+                         [("user:a.service", "critical"), ("b.service", "critical")])
+        self.assertEqual(sum("service.active:" in call.args[0] for call in query.call_args_list), 1)
+
     def test_isolated_scope_does_not_reuse_old_persisted_result(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             database = Path(temp) / "monitor.sqlite3"

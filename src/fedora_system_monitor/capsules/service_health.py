@@ -7,10 +7,12 @@ from contextvars import copy_context
 import hashlib
 import json
 import re
+import time
 from pathlib import Path
 from datetime import datetime, timezone
 from typing import Any, Iterable, Mapping
 
+from fedora_system_monitor.capsules.collectors.common import external, operator_external
 from fedora_system_monitor.capsules.kuma_admin import KumaMonitorSpec
 from fedora_system_monitor.capsules.notifications import (
     NotificationResult,
@@ -82,6 +84,75 @@ def _healthy(row: Mapping[str, Any], details: Mapping[str, Any], *, fresh: bool,
     return not failed and (active or successful_oneshot or running_fresh_oneshot)
 
 
+def _completed_since_sample(config: dict[str, Any], state_id: str,
+                            details: Mapping[str, Any], max_age_seconds: int) -> bool:
+    """Recheck an expired in-flight job only when its sample proves the manager and time."""
+    user = state_id.startswith("user:")
+    unit = state_id.removeprefix("user:")
+    observed = details.get("activation_sample_us")
+    limit = details.get("freshness_seconds")
+    if (details.get("running_oneshot") is not True or details.get("freshness_ok") is not False
+            or details.get("active_state") != "activating"
+            or details.get("sub_state") not in ("start-pre", "start", "start-post")
+            or details.get("type") != "oneshot" or details.get("load_state") != "loaded"
+            or details.get("result") != "success" or details.get("restart_loop") is not False
+            or details.get("scope") != ("user" if user else "system") or details.get("unit") != unit
+            or not re.fullmatch(r"[A-Za-z0-9@_.:-]+\.service", unit)
+            or type(observed) is not int or observed <= 0 or type(limit) is not int or limit <= 0):
+        return False
+    policy = config.get("services", {}).get("freshness_seconds", {})
+    if not isinstance(policy, Mapping) or policy.get(state_id, policy.get(unit)) != limit:
+        return False
+    expected = {"Id": unit, "Type": "oneshot", "LoadState": "loaded", "ActiveState": "inactive",
+                "SubState": "dead", "Result": "success", "ExecMainCode": "1", "ExecMainStatus": "0",
+                "NRestarts": "0"}
+    fields = [*expected, "ExecMainExitTimestampMonotonic", "InactiveEnterTimestampMonotonic"]
+    show = ["systemctl", *(["--user"] if user else []), "show", "--property=" + ",".join(fields), "--", unit]
+    query = operator_external if user else external
+    try:
+        result = query(config, show, timeout=2, max_output=4096)
+        lines = result.stdout.strip().splitlines()
+        if not result.ok or len(lines) != len(fields):
+            return False
+        latest = dict(line.split("=", 1) for line in lines)
+        if any(latest.get(key) != value for key, value in expected.items()):
+            return False
+        exited = int(latest["ExecMainExitTimestampMonotonic"])
+        inactive = int(latest["InactiveEnterTimestampMonotonic"])
+    except (KeyError, ValueError, OSError):
+        return False
+    # In start-post the main command can have exited before the sample.
+    # InactiveEnter confirms that the whole activation has since completed.
+    current = time.monotonic_ns() // 1000
+    return (0 < exited <= inactive <= current and observed < inactive
+            and (observed < exited or details["sub_state"] == "start-post")
+            and current - observed <= max_age_seconds * 1_000_000
+            and current - exited <= limit * 1_000_000)
+
+
+# Seek to the next service identity in idx_metrics_service_latest. A grouped
+# MAX(id) visits every retained service sample on each minute heartbeat.
+_LATEST_SERVICES = """
+        WITH RECURSIVE units(device_id) AS (
+          SELECT MIN(device_id) FROM periodic_metrics
+          WHERE name='service.active' AND device_id IS NOT NULL
+          UNION ALL
+          SELECT (
+            SELECT MIN(p.device_id) FROM periodic_metrics p
+            WHERE p.name='service.active' AND p.device_id IS NOT NULL AND p.device_id>units.device_id
+          ) FROM units WHERE device_id IS NOT NULL
+        )
+        SELECT p.device_id,p.value,p.timestamp_utc,p.details_json
+        FROM units JOIN periodic_metrics p ON p.id=(
+          SELECT id FROM periodic_metrics
+          WHERE name='service.active' AND device_id=units.device_id
+          ORDER BY id DESC LIMIT 1
+        )
+        WHERE units.device_id IS NOT NULL
+        ORDER BY p.device_id
+        """
+
+
 def send_service_heartbeats(
     config: dict[str, Any],
     db: Any,
@@ -101,19 +172,7 @@ def send_service_heartbeats(
     service_keys = {key for key in configured if key.startswith("service_")}
     if not service_keys:
         return []
-    rows = db.query(
-        """
-        SELECT p.device_id,p.value,p.timestamp_utc,p.details_json
-        FROM periodic_metrics p
-        JOIN (
-          SELECT device_id,MAX(id) AS id
-          FROM periodic_metrics
-          WHERE name='service.active' AND device_id IS NOT NULL
-          GROUP BY device_id
-        ) latest ON latest.id=p.id
-        ORDER BY p.device_id
-        """
-    )
+    rows = db.query(_LATEST_SERVICES)
     selected: list[tuple[Mapping[str, Any], str, str]] = []
     for row in rows:
         state_id = str(row.get("device_id") or "").strip()
@@ -133,6 +192,17 @@ def send_service_heartbeats(
             current = current.replace(tzinfo=timezone.utc)
         details = _details(row)
         fresh = _fresh(row.get("timestamp_utc"), now=current, max_age_seconds=max_age_seconds)
+        custom = config.get("services", {}).get("health_reports", {}).get(state_id)
+        confirmed = (fresh and not collector_failed and custom is None
+                     and details.get("freshness_ok") is False
+                     and _completed_since_sample(config, state_id, details, max_age_seconds))
+        if confirmed:
+            if now is None:
+                current = datetime.now(timezone.utc)
+            fresh = _fresh(row.get("timestamp_utc"), now=current, max_age_seconds=max_age_seconds)
+            # Only update the delivery projection. Keep the original sample in history.
+            details = {**details, "active_state": "inactive", "sub_state": "dead",
+                       "successful_inactive_oneshot": True, "running_oneshot": False, "freshness_ok": True}
         healthy = _healthy(row, details, fresh=fresh, collector_failed=collector_failed)
         active_state = str(details.get("active_state") or "unknown")
         sub_state = str(details.get("sub_state") or "unknown")
@@ -143,8 +213,9 @@ def send_service_heartbeats(
             age = details.get("last_success_age_seconds")
             threshold = details.get("freshness_seconds")
             reason += f"; job freshness stale age={age if age is not None else 'missing'}s threshold={threshold}s"
+        if confirmed and healthy:
+            reason += "; success confirmed after sampling"
         message = f"{state_id}: {reason}"
-        custom = config.get("services", {}).get("health_reports", {}).get(state_id)
         if isinstance(custom, dict):
             label = str(custom.get("label", "Controllo automatico"))
             try:

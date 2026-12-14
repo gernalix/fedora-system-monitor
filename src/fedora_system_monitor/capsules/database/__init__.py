@@ -1024,31 +1024,52 @@ class Database(AlertStorageMixin, RetentionStorageMixin):
         utc, _ = self._timestamps()
         expiry = self._timestamps(expires_at)[0] if expires_at is not None else None
         with self._transaction() as connection:
-            connection.execute(
-                """
-                INSERT INTO dedup_state(namespace, state_key, state_json, updated_at_utc, expires_at_utc)
-                VALUES (?, ?, ?, ?, ?)
-                ON CONFLICT(namespace, state_key) DO UPDATE SET
-                    state_json = excluded.state_json,
-                    updated_at_utc = excluded.updated_at_utc,
-                    expires_at_utc = excluded.expires_at_utc
-                """,
-                (namespace, key, _json_dumps(value), utc, expiry),
-            )
+            self._write_state(connection, key, value, namespace, utc, expiry)
+
+    @staticmethod
+    def _write_state(connection: sqlite3.Connection, key: str, value: Any,
+                     namespace: str, utc: str, expiry: str | None) -> None:
+        connection.execute(
+            """
+            INSERT INTO dedup_state(namespace, state_key, state_json, updated_at_utc, expires_at_utc)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(namespace, state_key) DO UPDATE SET
+                state_json = excluded.state_json,
+                updated_at_utc = excluded.updated_at_utc,
+                expires_at_utc = excluded.expires_at_utc
+            """,
+            (namespace, key, _json_dumps(value), utc, expiry),
+        )
 
     def get_state(self, key: str, default: Any = None, *, namespace: str = "application") -> Any:
         """Return a stored state value, or *default* if absent or expired."""
 
         with self._connection() as connection:
-            row = connection.execute(
-                "SELECT state_json, expires_at_utc FROM dedup_state WHERE namespace = ? AND state_key = ?",
-                (namespace, key),
-            ).fetchone()
+            return self._read_state(connection, key, default, namespace)
+
+    def _read_state(self, connection: sqlite3.Connection, key: str, default: Any, namespace: str) -> Any:
+        row = connection.execute(
+            "SELECT state_json, expires_at_utc FROM dedup_state WHERE namespace = ? AND state_key = ?",
+            (namespace, key),
+        ).fetchone()
         if row is None:
             return default
         if row["expires_at_utc"] and self._coerce_datetime(row["expires_at_utc"]) <= datetime.now(timezone.utc):
             return default
         return _json_loads(row["state_json"], default)
+
+    @contextmanager
+    def alert_condition_batch(self) -> Iterator[tuple[Callable[..., Any], Callable[..., None]]]:
+        """Share one short transaction for the pure per-sample alert state machine."""
+        utc, _ = self._timestamps()
+        with self._transaction() as connection:
+            def read(key: str, default: Any = None) -> Any:
+                return self._read_state(connection, key, default, "application")
+
+            def write(key: str, value: Any) -> None:
+                self._write_state(connection, key, value, "application", utc, None)
+
+            yield read, write
 
     def record_config_version(self, config: Mapping[str, Any], *, source: str = "config") -> int:
         """Store a redacted configuration revision once and return its row id."""

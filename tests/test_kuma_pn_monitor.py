@@ -163,24 +163,24 @@ class KumaPnMonitorTests(unittest.TestCase):
             writer.assert_called_once()
 
     def test_checkpoint_migration_preserves_old_pn(self):
-        with sqlite3.connect(self.state) as db:
+        with closing(sqlite3.connect(self.state)) as db, db:
             db.execute('create table monitor_checkpoint(monitor_id integer primary key, monitor_name text, last_heartbeat_id integer, is_down integer, pn_id text, down_heartbeat_id integer, recovered_at text)')
             db.execute("insert into monitor_checkpoint values(40,'old',99,1,'P45',99,null)")
         self.tick([hb(100,0)])
-        with sqlite3.connect(self.state) as db:
+        with closing(sqlite3.connect(self.state)) as db, db:
             self.assertEqual(db.execute('select pn_id,incident_id from monitor_checkpoint').fetchone(),('P45',501))
 
     def test_inventory_daily_refresh_preserves_canonical_owner(self):
         current = datetime(2026, 10, 26, tzinfo=timezone.utc)
-        with sqlite3.connect(self.state) as db:
+        with closing(sqlite3.connect(self.state)) as db, db:
             monitor._schema(db)
-        with sqlite3.connect(self.registry) as db:
+        with closing(sqlite3.connect(self.registry)) as db, db:
             db.execute("CREATE TABLE operational_inventory_meta(inventory_key TEXT, last_synced_at TEXT)")
             db.execute("INSERT INTO operational_inventory_meta VALUES('kuma_monitors',NULL)")
         events = []
         def apply(rows):
             events.append(rows)
-            with sqlite3.connect(self.registry) as db:
+            with closing(sqlite3.connect(self.registry)) as db, db:
                 db.execute("UPDATE operational_inventory_meta SET last_synced_at=?",
                            (current.isoformat(),))
         kwargs = dict(state=self.state, registry=self.registry,
@@ -193,9 +193,9 @@ class KumaPnMonitorTests(unittest.TestCase):
 
     def test_failed_inventory_attempt_is_hourly_throttled(self):
         current = datetime(2026, 10, 26, tzinfo=timezone.utc)
-        with sqlite3.connect(self.state) as db:
+        with closing(sqlite3.connect(self.state)) as db, db:
             monitor._schema(db)
-        with sqlite3.connect(self.registry) as db:
+        with closing(sqlite3.connect(self.registry)) as db, db:
             db.execute("CREATE TABLE operational_inventory_meta(inventory_key TEXT, last_synced_at TEXT)")
             db.execute("INSERT INTO operational_inventory_meta VALUES('kuma_monitors',NULL)")
         called = []

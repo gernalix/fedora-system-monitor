@@ -1,3 +1,4 @@
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from concurrent.futures import ThreadPoolExecutor
 import json
@@ -20,6 +21,30 @@ class DatabaseTests(unittest.TestCase):
     def tearDown(self) -> None:
         self.db.close()
         self.temporary_directory.cleanup()
+
+    def test_condition_batch_preserves_expiry_namespace_and_read_after_write(self):
+        key = "alert-condition:job"
+        self.db.set_state(key, {"stale": True}, expires_at=datetime.now(timezone.utc) - timedelta(seconds=5))
+        self.db.set_state(key, "private", namespace="collector")
+        with patch.object(self.db, "_new_connection", wraps=self.db._new_connection) as opened:
+            with self.db.alert_condition_batch() as (read, write):
+                self.assertEqual(read(key, {}), {})
+                write(key, {"active_level": "warning"})
+                self.assertEqual(read(key)["active_level"], "warning")
+                write(key, {"recovery_samples": 1})
+            self.assertEqual(opened.call_count, 1)
+        self.assertEqual(self.db.get_state(key), {"recovery_samples": 1})
+        self.assertEqual(self.db.get_state(key, namespace="collector"), "private")
+
+    def test_condition_transaction_rolls_back_all_states_on_failure(self):
+        self.db.set_state("alert-condition:a", 2)
+        with self.assertRaisesRegex(RuntimeError, "interrupted"):
+            with self.db.alert_condition_batch() as (_, write):
+                write("alert-condition:a", 3)
+                write("alert-condition:b", 1)
+                raise RuntimeError("interrupted")
+        self.assertEqual(self.db.get_state("alert-condition:a"), 2)
+        self.assertIsNone(self.db.get_state("alert-condition:b"))
 
     def test_schema_wal_and_required_tables(self) -> None:
         self.assertEqual(self.db.schema_version, SCHEMA_VERSION)
@@ -70,7 +95,7 @@ class DatabaseTests(unittest.TestCase):
         )
         previous = self.db.query(query)
         self.db.close()
-        with sqlite3.connect(self.database_path) as connection:
+        with closing(sqlite3.connect(self.database_path)) as connection, connection:
             connection.execute("DROP INDEX idx_metrics_service_latest")
             connection.execute("DELETE FROM schema_versions WHERE version>=7")
         upgraded = Database(self.database_path)
@@ -80,7 +105,7 @@ class DatabaseTests(unittest.TestCase):
             self.assertTrue(upgraded.check_indexes()["ok"])
             backups = list(self.database_path.parent.glob("monitor.sqlite3.pre-v7-*.bak"))
             self.assertEqual(len(backups), 1)
-            with sqlite3.connect(backups[0]) as backup:
+            with closing(sqlite3.connect(backups[0])) as backup:
                 self.assertEqual(backup.execute("SELECT max(version) FROM schema_versions").fetchone()[0], 6)
                 self.assertEqual(backup.execute("PRAGMA quick_check").fetchone()[0], "ok")
             upgraded.initialize()
@@ -559,7 +584,6 @@ class DatabaseTests(unittest.TestCase):
 
     def test_schema_v4_adds_cleanup_indexes_idempotently(self) -> None:
         self.db.close()
-        from contextlib import closing
         with closing(sqlite3.connect(self.database_path)) as connection, connection:
             connection.execute("DROP INDEX idx_metrics_collector_run")
             connection.execute("DROP INDEX idx_events_collector_run")

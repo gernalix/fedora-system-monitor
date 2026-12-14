@@ -31,6 +31,27 @@ class _FakeDatabase:
 
 
 class StorageHeartbeatPolicyTests(unittest.TestCase):
+    def test_deadline_failure_identifies_the_scope_even_with_no_disk_alerts(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            database = _FakeDatabase(root)
+            config = {"monitor": {"lock_path": str(root / "collector.lock")}}
+            result = {"scope": "minute", "outcome": "error", "duration_ms": 45000,
+                      "subprocess": {"timed_out": True, "stderr": "private"}}
+            sent = NotificationResult("uptime-kuma", "fixture", True, False, "test")
+            with (
+                patch("fedora_system_monitor.capsules.runtime.coordinator._run_isolated_scope", return_value=result),
+                patch("fedora_system_monitor.capsules.runtime.coordinator.send_category_heartbeat",
+                      return_value=sent) as heartbeat,
+            ):
+                _collect_command(Namespace(scope="minute"), config, database)
+            self.assertEqual(heartbeat.call_count, 4)
+            for call in heartbeat.call_args_list:
+                self.assertFalse(call.kwargs["healthy"])
+                self.assertIn("collector failed (minute timeout)", call.kwargs["message"])
+                self.assertNotIn("complete", call.kwargs["message"])
+                self.assertNotIn("private", call.kwargs["message"])
+
     def test_minute_collection_keeps_storage_push_alive(self) -> None:
         """Storage DOWN uses Kuma retry_interval=180s, so minute runs must refresh it."""
         with tempfile.TemporaryDirectory() as temp:
