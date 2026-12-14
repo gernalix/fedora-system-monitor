@@ -696,7 +696,14 @@ def collect_services(scope: str, config: Mapping[str, Any], db: object) -> Colle
         active = item.get("ActiveState") == "active"
         failed = item.get("ActiveState") == "failed" or item.get("Result") not in {"", "success"}
         successful_oneshot = item.get("Type") == "oneshot" and item.get("Result") in {"", "success"} and item.get("ActiveState") == "inactive"
-        running_oneshot = item.get("Type") == "oneshot" and item.get("ActiveState") == "activating" and item.get("SubState") == "start"
+        # ExecStartPre and ExecStartPost are part of the same activation.
+        # Even if ExecMainExitTimestampMonotonic is already set in start-post,
+        # only an earlier, completed invocation may supply freshness.
+        running_oneshot = (
+            item.get("Type") == "oneshot"
+            and item.get("ActiveState") == "activating"
+            and item.get("SubState") in {"start-pre", "start", "start-post"}
+        )
         old = previous_runtime.get(state_id, {})
         old = old if isinstance(old, Mapping) else {}
         freshness_seconds = freshness.get(state_id, freshness.get(unit))
@@ -706,14 +713,18 @@ def collect_services(scope: str, config: Mapping[str, Any], db: object) -> Colle
         now_monotonic = time.monotonic()
         last_success_us = exit_monotonic_us if successful_oneshot and exit_monotonic_us > 0 else int(_number(old.get("last_success_exit_monotonic_us"), 0))
         last_success_wall = float(_number(old.get("last_success_wall_epoch"), 0))
+        last_completion_failed = failed or bool(old.get("last_completion_failed")) or old.get("active_state") == "failed"
         if successful_oneshot and exit_monotonic_us > 0:
+            last_completion_failed = False
             last_success_wall = time.time() - max(0.0, now_monotonic - exit_monotonic_us / 1_000_000.0)
         if last_success_us > now_monotonic * 1_000_000:
             last_success_us = 0
         if freshness_seconds is not None:
             if active and item.get("Type") != "oneshot":
                 freshness_ok = True
-            elif (successful_oneshot or running_oneshot) and (last_success_us > 0 or last_success_wall > 0):
+            elif (successful_oneshot or running_oneshot) and not last_completion_failed and (
+                last_success_us > 0 or last_success_wall > 0
+            ):
                 if last_success_wall > 0:
                     last_success_age_seconds = max(0.0, time.time() - last_success_wall)
                 else:
@@ -734,7 +745,7 @@ def collect_services(scope: str, config: Mapping[str, Any], db: object) -> Colle
         elif unhealthy_freshness:
             severity = "critical" if is_essential else "warning"
             failed_count += 1
-        elif is_essential and not active and not successful_oneshot:
+        elif is_essential and not active and not successful_oneshot and not (running_oneshot and freshness_ok is True):
             severity = "critical"
         if restart_loop:
             severity = "critical"
@@ -776,7 +787,11 @@ def collect_services(scope: str, config: Mapping[str, Any], db: object) -> Colle
             result.events.append(record(cadence, "service", "service_restarted", delta_restarts, "restarts", source="systemd", device_id=state_id, details={"unit": unit, "scope": unit_scope, "restart_count": restart_count}, outcome="recovered"))
         if old.get("active_state") == "failed" and active:
             result.events.append(record(cadence, "service", "service_recovered", 1, "event", source="systemd", device_id=state_id, details={"unit": unit, "scope": unit_scope}, outcome="recovered"))
-        current_runtime[state_id] = {"active_state": item.get("ActiveState"), "restart_count": restart_count, "restart_times": restart_times, "last_success_exit_monotonic_us": last_success_us, "last_success_wall_epoch": last_success_wall}
+        current_runtime[state_id] = {
+            "active_state": item.get("ActiveState"), "restart_count": restart_count, "restart_times": restart_times,
+            "last_success_exit_monotonic_us": last_success_us, "last_success_wall_epoch": last_success_wall,
+            "last_completion_failed": last_completion_failed if item.get("Type") == "oneshot" else False,
+        }
     state_set(db, "services.runtime", current_runtime)
     result.metrics.append(record(cadence, "service", "monitored_service_count", len(units) + len(user_units), "services", source="systemd", details={"system": len(units), "user": len(user_units)}))
     result.metrics.append(

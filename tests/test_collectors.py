@@ -299,6 +299,65 @@ ExecMainExitTimestampMonotonic=0
         self.assertTrue(metric["details"]["freshness_ok"])
         self.assertEqual(metric["details"]["last_success_age_seconds"], 100.0)
 
+    def _observe_user_job(self, state="activating", substate="start-pre", result="success",
+                          exit_us=0, kind="oneshot", now=4000):
+        from fedora_system_monitor.capsules.service_health import _healthy
+
+        unit = "sample-quota.service"
+        identity = "user:" + unit
+        show = (f"Id={unit}\nActiveState={state}\nSubState={substate}\nType={kind}\n"
+                f"Result={result}\nNRestarts=0\nExecMainExitTimestampMonotonic={exit_us}\n\n")
+        config = {"services": {"essential": [identity], "freshness_seconds": {identity: 2400}}}
+        with (
+            mock.patch.object(periodic, "discover_services", return_value=[]),
+            mock.patch.object(periodic, "_discover_user_services", return_value=[unit]),
+            mock.patch.object(periodic, "operator_external", return_value=command_result(show)),
+            mock.patch.object(periodic.time, "monotonic", return_value=float(now)),
+            mock.patch.object(periodic.time, "time", return_value=1_000_000.0 + now),
+        ):
+            rows = periodic.collect_services("minute", config, self.db).metrics
+        metric = next(row for row in rows if row["name"] == "service.active")
+        self.assertEqual(metric["device_id"], identity)
+        return metric, _healthy(metric, metric["details"], fresh=True, collector_failed=False)
+
+    def test_activation_preserves_only_the_previous_completed_success(self):
+        self._observe_user_job("inactive", "dead", exit_us=3_100_000_000)
+        for substate in ("start-pre", "start", "start-post"):
+            with self.subTest(substate=substate):
+                metric, healthy = self._observe_user_job(substate=substate, exit_us=3_999_000_000)
+                self.assertTrue(healthy)
+                self.assertTrue(metric["details"]["running_oneshot"])
+                self.assertFalse(metric["details"]["successful_inactive_oneshot"])
+                self.assertEqual(metric["details"]["last_success_age_seconds"], 900.0)
+                self.assertEqual(metric["severity"], "info")
+                self.assertEqual(metric["value"], 0)
+        self.assertFalse(self._observe_user_job(now=5501)[1])
+
+    def test_start_pre_without_previous_success_or_with_wrong_manager_stays_down(self):
+        self.db.set_state("services.runtime", {
+            "sample-quota.service": {"last_success_exit_monotonic_us": 3_990_000_000},
+        }, namespace="collector")
+        metric, healthy = self._observe_user_job(exit_us=3_999_000_000)
+        self.assertFalse(healthy)
+        self.assertFalse(metric["details"]["freshness_ok"])
+        self.assertIsNone(metric["details"]["last_success_age_seconds"])
+        self.assertFalse(self._observe_user_job(substate="start-post", exit_us=3_999_000_000)[1])
+
+    def test_intervening_failure_blocks_cached_success_throughout_next_activation(self):
+        self._observe_user_job("inactive", "dead", exit_us=3_100_000_000)
+        self.assertFalse(self._observe_user_job("failed", "failed", "exit-code")[1])
+        self.assertFalse(self._observe_user_job()[1])
+        self.assertFalse(self._observe_user_job(substate="start")[1])
+        self.assertFalse(self._observe_user_job(substate="start-post", exit_us=3_999_000_000)[1])
+        self.assertTrue(self._observe_user_job("inactive", "dead", exit_us=3_999_000_000)[1])
+        self.assertTrue(self._observe_user_job()[1])
+
+    def test_failure_running_daemon_and_restart_delay_do_not_gain_oneshot_freshness(self):
+        self._observe_user_job("inactive", "dead", exit_us=3_100_000_000)
+        self.assertFalse(self._observe_user_job(substate="auto-restart")[1])
+        self.assertFalse(self._observe_user_job(kind="simple")[1])
+        self.assertFalse(self._observe_user_job(result="exit-code")[1])
+
     def test_oneshot_freshness_survives_reboot(self) -> None:
         unit = "amici-fb.service"
         self.db.set_state("services.runtime", {unit: {"last_success_exit_monotonic_us": 900_000_000, "last_success_wall_epoch": 1_000.0}}, namespace="collector")
