@@ -244,7 +244,7 @@ references:
   megavault: /home/daniele/MegaVault/megavault.sqlite
   c2: Historical-only reference; no dispatch or lifecycle writes.
 freshness:
-  reviewed_commit: de2e100307ccf8a9b6944b5ee656ce89ff295bd9
+  reviewed_commit: c4610405d696ce9c4103553db62a770e46b2721b
   watch_paths:
   - src
   - tests
@@ -268,7 +268,7 @@ validation_hooks:
   safe: true
 change_verification:
 - paths: ["docs/ai/OPERATIONS.md", "docs/ai/PROJECT.md", "docs/ai/SCHEMA.md", "README.md",
-          "docs/human/internet-quality.md", "docs/human/uptime-kuma.md"]
+          "docs/human/internet-quality.md", "docs/human/uptime-kuma.md", "docs/human/timer-calendar.md"]
   commands: [lint]
 - paths:
   - src/*
