@@ -299,6 +299,40 @@ ExecMainExitTimestampMonotonic=0
         self.assertTrue(metric["details"]["freshness_ok"])
         self.assertEqual(metric["details"]["last_success_age_seconds"], 100.0)
 
+    def test_hourly_autosync_freshness_and_kuma(self):
+        from fedora_system_monitor.capsules.service_health import _healthy
+
+        unit = "github-autosync.service"
+        identity = "user:" + unit
+        path = Path(__file__).resolve().parents[1] / "config" / "fedora-system-monitor.toml"
+        policy = load_config(path)["services"]
+        self.assertIn(identity, policy["secondary"])
+        limit = policy["freshness_seconds"][identity]
+        self.assertEqual(limit, 4500)
+        config = {"services": {"secondary": [identity], "freshness_seconds": {identity: limit}}}
+        for age, state, result, want in (
+            (3600, "inactive", "success", True),
+            (4500, "inactive", "success", True),
+            (4501, "inactive", "success", False),
+            (20, "failed", "exit-code", False),
+        ):
+            with self.subTest(age=age, state=state):
+                sub = "dead" if state == "inactive" else "failed"
+                show = (f"Id={unit}\nActiveState={state}\nSubState={sub}\nType=oneshot\n"
+                        f"Result={result}\nNRestarts=0\nExecMainExitTimestampMonotonic=1000000000\n\n")
+                with (
+                    mock.patch.object(periodic, "discover_services", return_value=[]),
+                    mock.patch.object(periodic, "_discover_user_services", return_value=[unit]),
+                    mock.patch.object(periodic, "operator_external", return_value=command_result(show)),
+                    mock.patch.object(periodic.time, "monotonic", return_value=1000.0 + age),
+                    mock.patch.object(periodic.time, "time", return_value=1000000.0 + age),
+                ):
+                    rows = periodic.collect_services("minute", config, self.db).metrics
+                metric = next(r for r in rows if r["name"] == "service.active" and r["device_id"] == identity)
+                self.assertIs(metric["details"]["freshness_ok"], want)
+                self.assertIs(_healthy(metric, metric["details"], fresh=True, collector_failed=False), want)
+                self.assertFalse(_healthy(metric, metric["details"], fresh=False, collector_failed=False))
+
     def _observe_user_job(self, state="activating", substate="start-pre", result="success",
                           exit_us=0, kind="oneshot", now=4000):
         from fedora_system_monitor.capsules.service_health import _healthy

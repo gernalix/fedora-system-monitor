@@ -67,7 +67,8 @@ name_patterns = ["backup", "adb", "kuma", "megavault", "monitor"]
 [services.freshness_seconds]
 "x-repost-downloader.service" = 1800
 "user:sqlite-to-obsidian.service" = 600
-"user:github-autosync.service" = 300
+# Hourly reconcile plus 15 minutes for scheduling and completion.
+"user:github-autosync.service" = 4500
 "user:repo-integrator.service" = 300
 "user:personalhub-consolidation.service" = 300
 "user:activity-watch-uploader.service" = 3600

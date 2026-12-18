@@ -129,6 +129,20 @@ ancora entro la finestra configurata; un timer fermo diventa quindi visibile
 anche quando la service e' semplicemente `inactive/dead` con l'ultimo risultato
 storicamente positivo.
 
+Su Fedora, `user:github-autosync.service` ha cadenza oraria e richiede un
+successo negli ultimi 4.500 secondi. Il margine di 15 minuti copre
+l'avvio e il completamento. Un errore esplicito resta visibile subito.
+Il watchdog locale non rinnova la freschezza. Il campionamento e il push
+Kuma del monitor restano al minuto.
+
+Per il passaggio aggiornare prima la sola soglia nel TOML attivo, che
+l'installer conserva, poi verificare `config-check` e una nuova metrica
+`service.active` prima di diradare il timer. Verificare su più cicli l'età
+dell'ultimo successo, il risultato dell'unità e gli heartbeat persistiti in
+Kuma, anche oltre i precedenti 300 secondi. Per il ripristino tornare prima
+alla cadenza breve e attendere un successo recente prima di ripristinare
+la vecchia soglia.
+
 Le integrazioni Kuma repo-specifiche preesistenti sono compatibilita' di migrazione,
 non la destinazione finale. Il cutover corretto e':
 1. provisionare il target centrale;
