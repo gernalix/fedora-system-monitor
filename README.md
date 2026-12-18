@@ -8,6 +8,10 @@ le variazioni cumulative di spazio libero di almeno 1 GiB.
 
 Lo scanner dei [consumi delle unità systemd](docs/human/unit-resources.md) gira nel collector al minuto.
 
+Il [Calendario timer Fedora](docs/human/timer-calendar.md) legge i timer di
+sistema e utente all’apertura. Mostra sette giorni e simula gli incroci con
+le durate reali senza cambiare la pianificazione.
+
 ## Scegli il componente
 
 - Monitor continuo, alert e storico SQLite: [panoramica del monitor](docs/human/overview.md).

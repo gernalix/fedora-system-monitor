@@ -51,6 +51,10 @@ while IFS= read -r -d '' source; do
     install -d -m 0755 "$STAGE/fedora_system_monitor/$(dirname "$relative")"
     install -m 0644 -o root -g root "$source" "$STAGE/fedora_system_monitor/$relative"
 done < <(find "$ROOT/src/fedora_system_monitor" -type f -name '*.py' -print0)
+for asset in calendar.html interface.js theme.css; do
+    install -m 0644 -o root -g root "$ROOT/src/fedora_system_monitor/capsules/timer_calendar/$asset" \
+        "$STAGE/fedora_system_monitor/capsules/timer_calendar/$asset"
+done
 # Owned static Chrome panel; loading it in Chrome remains an explicit user action.
 if find "$ROOT/chrome/resource-rescue" -type l -print -quit | grep -q .; then
     printf 'Refusing symlinks in Chrome resource panel.\n' >&2

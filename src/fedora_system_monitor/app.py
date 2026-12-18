@@ -20,6 +20,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--database", type=Path)
     subparsers = parser.add_subparsers(dest="command", required=True)
     subparsers.add_parser("archive", help="private terminal execution archive (ea)")
+    calendar = subparsers.add_parser("timer-calendar", help="seven days of system and user timers")
+    calendar.add_argument("--open", action="store_true", help="open the local calendar in the desktop browser")
     for name in ("status", "health", "disks", "network", "software", "services", "dashboard", "trends"):
         subparsers.add_parser(name)
     history = subparsers.add_parser("service-history")
@@ -113,6 +115,10 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args([item for item in arguments if item != "--json"])
     args.json = json_output
     try:
+        if args.command == "timer-calendar":
+            # Do not open the production database, load providers or start collectors.
+            from fedora_system_monitor.capsules.timer_calendar import execute as timer_calendar
+            return timer_calendar(as_json=args.json, launch=args.open)
         return execute(args)
     except (ConfigError, StorageError, LockUnavailable, OSError, RuntimeError, ValueError) as exc:
         message = redact_text(exc)

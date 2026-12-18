@@ -1,0 +1,10 @@
+#!/usr/bin/python3 -IBS
+"""User launcher. Symlink to this file from ~/.local/bin in the canonical checkout."""
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from fedora_system_monitor.app import main
+
+if __name__ == "__main__":
+    raise SystemExit(main(["timer-calendar", *sys.argv[1:]]))

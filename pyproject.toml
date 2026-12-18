@@ -21,5 +21,8 @@ package-dir = { "" = "src" }
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+"fedora_system_monitor.capsules.timer_calendar" = ["calendar.html", "interface.js", "theme.css"]
+
 [tool.unittest]
 start-directory = "tests"
