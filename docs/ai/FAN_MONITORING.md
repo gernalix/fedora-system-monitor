@@ -17,3 +17,20 @@ Evidenza runtime SQLite (UTC, 2026-12-02): 05:33:18, ThinkPad fan1/fan2 5086 RPM
 Il deploy ha segnalato drift preesistente delle unità Oracle credentials/probe e Telegram autodelete/notification-history/read-receipt-watch (service e timer). Non sincronizzate: fuori scope e non necessarie al collector ventole.
 
 Residui: nessuna prova di un guasto fisico; retention minuto 14 giorni, nessun archivio pluriennale degli RPM. Next action: nessuna per il monitoraggio richiesto; eventuale aggregazione storica o verifica del drift systemd sono task separati.
+
+## Verifica prestazioni del 18 dicembre 2026
+
+Ambito del writer FSM sul ramo `task/fsm-daily-io-sensors-20261218`
+(base `0b430932`, Fedora). La verifica non cambia il profilo energetico,
+il controllo delle ventole, i provider o le destinazioni di backup.
+
+- [x] Nei campioni caldi entrambi i canali ThinkPad riportano rotazione.
+  Una lettura isolata a 65 535 RPM su entrambi a freddo ha alzato il
+  riferimento persistente, falsando il contesto delle letture seguenti.
+- [x] Quattro manutenzioni giornaliere hanno superato il limite di
+  1 200 s. Le ricevute interrotte non indicano la fase precisa. Verificare
+  il costo delle letture a cache fredda senza ridurre i controlli SQLite.
+
+Next action — riprodurre le due condizioni con fixture isolate e confrontare
+i risultati prima e dopo. Tenere separati i test locali dal riscontro sul
+ciclo pianificato e preservare i dati storici.
