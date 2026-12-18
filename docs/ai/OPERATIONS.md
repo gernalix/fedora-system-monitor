@@ -88,6 +88,32 @@ OPS.resource_rescue=fedora-system-monitor resource-rescue status --json
 LINK.resource_rescue=docs/human/resource-rescue.md
 FEATURE.chrome_rescue=Own least-privilege extension panel; Stable per-tab CPU/RSS/I/O unavailable; explicit confirmed tabs.discard/remove; one-message capabilities-only native host; manual Chrome UI activation required
 
+## Safe runtime verification
+
+Agents may independently perform bounded, non-mutating verification of the
+installed monitor on Fedora within the authorized task, using existing
+permissions. Examples are report commands such as `status`, `health`,
+`metrics` and `alerts` without `--resolve`, unit status and bounded journal
+reads, and inspection of current collector receipts and existing scheduled
+samples. Use non-waking storage and sensor checks, and preserve privacy when
+reporting results. No separate confirmation is required for such checks.
+
+Keep automated source regressions isolated with temporary databases and
+mocked transports. The existing `fedora-system-monitor test --system` can
+serve as a host self-test once the installed implementation and its bounded
+probes are verified to use temporary state, without sending alerts, changing
+services or waking standby disks. For database integrity verification prefer
+the latest existing maintenance receipt or a consistent temporary copy:
+`fedora-system-monitor --database <isolated-copy> db-check`. The current
+`db-check` opens and initializes the configured database and records a
+configuration version, so running it against production is not read-only.
+
+Actual production collection, installation, service restarts, device changes,
+and notification delivery must be separately authorized for their effects.
+Never inject synthetic alerts or heartbeat transitions into production.
+Report isolated test results and observations of real runtime separately;
+an existing scheduled collection is an available source of evidence.
+
 ## Telegram archive API credentials
 
 `telegram_history_collector.py` and `telegram_autodelete_archiver.py` retrieve

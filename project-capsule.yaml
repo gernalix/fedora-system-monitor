@@ -181,8 +181,11 @@ commands:
     - ./scripts/install.sh
     cwd: .
   smoke:
-    not_applicable: Live system smoke tests can query hardware, services, databases,
-      and notification endpoints; run only as a separately authorized host operation.
+    not_applicable: Automated capsule validation is isolated from the installed
+      monitor. Bounded read-only real-host checks and non-mutating self-tests with
+      temporary state are permitted independently within the authorized task;
+      operations with production side effects require specific authorization.
+      See AGENTS.md and docs/ai/OPERATIONS.md.
   verify:
     fast:
       argv:
@@ -222,8 +225,10 @@ safety:
     explicitly authorized deployment.
   - scripts/uninstall.sh --purge-data deletes configuration and monitoring data and
     requires explicit destructive intent.
-  - Live collectors can inspect hardware and send notifications; do not use them for
-    source validation.
+  - Production collector invocations may update the live database, change alert
+    state or send notifications. Do not invoke them merely for source validation;
+    use bounded read-only runtime observations and isolated self-tests. Explicit
+    operational actions with those side effects require specific authorization.
   recovery:
   - The installer creates an online SQLite backup and retains install backups before
     runtime replacement.
@@ -233,6 +238,8 @@ acceptance:
   head.
 - Targeted architecture tests pass without accessing installed services or the live
   database.
+- Record any real-runtime read-only verification separately from isolated regression
+  tests, with actual observed evidence and no production side effects.
 references:
   megavault: /home/daniele/MegaVault/megavault.sqlite
   c2: Historical-only reference; no dispatch or lifecycle writes.
