@@ -180,17 +180,19 @@ def _push(url: str, *, up: bool, message: str, ping_ms: int | None, timeout: flo
 
 
 def send_telegram_message(
-    config: Mapping[str, Any], message: str, *, event_key: str = "filesystem", severity: str = "info"
+    config: Mapping[str, Any], message: str, *, event_key: str = "filesystem", severity: str = "info",
+    title: str = "Spazio su Fedora",
 ) -> NotificationResult:
+    category = "internet_quality" if event_key.startswith("internet:") else "filesystem"
     credentials_path = _telegram_credentials_path(config)
     # The historical shared file is no longer authoritative. Other explicitly
     # configured files and native systemd credentials retain their own provider.
     use_vault = credentials_path == Path('/home/daniele/.config/codex/secrets/telegram.env')
     try:
         if not use_vault and credentials_path.stat().st_mode & 0o077:
-            return NotificationResult("telegram", "filesystem", False, False, "not configured")
+            return NotificationResult("telegram", category, False, False, "not configured")
     except OSError:
-        return NotificationResult("telegram", "filesystem", False, False, "not configured")
+        return NotificationResult("telegram", category, False, False, "not configured")
     names = ("TELEGRAM_NOTIFY_CONFIG", "CREDENTIALS_DIRECTORY", "TELEGRAM_INSERT_BOT_NOISY_BOT_TOKEN",
              "NOISY_TELEGRAM_BOT_TOKEN", "TELEGRAM_BOT_TOKEN", "TELEGRAM_INSERT_BOT_NOISY_CHAT_ID",
              "NOISY_TELEGRAM_CHAT_ID", "TELEGRAM_CHAT_ID")
@@ -201,7 +203,7 @@ def send_telegram_message(
         send_alert = getattr(telegram_notify, "send_alert", None)
         if not callable(send_alert):
             return NotificationResult(
-                "telegram", "filesystem", False, False, "shared alert policy unavailable"
+                "telegram", category, False, False, "shared alert policy unavailable"
             )
         if use_vault:
             for name in names:
@@ -216,7 +218,7 @@ def send_telegram_message(
         state_directory = os.environ.get("STATE_DIRECTORY")
         state_path = Path(state_directory) / "telegram_alert_policy.sqlite" if state_directory else None
         status = send_alert(
-            "Spazio su Fedora", redact_text(message),
+            title, redact_text(message),
             event_key=f"fedora_system_monitor:{event_key}",
             severity=severity,
             state_path=state_path,
@@ -235,7 +237,7 @@ def send_telegram_message(
                 os.environ[name] = value
     return NotificationResult(
         "telegram",
-        "filesystem",
+        category,
         True,
         delivered,
         status,

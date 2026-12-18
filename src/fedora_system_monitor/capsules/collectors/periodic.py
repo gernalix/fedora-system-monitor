@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from ..internet import settings as internet_settings
+
 from collections.abc import Mapping
 from datetime import datetime, timezone
 import json
@@ -820,12 +822,29 @@ def _nmcli_sections(output: str) -> list[dict[str, str]]:
 def _network_manager_snapshot(config: Mapping[str, Any]) -> tuple[dict[str, Any], str | None]:
     result = external(
         config,
-        ["nmcli", "-t", "-f", "GENERAL.DEVICE,GENERAL.TYPE,GENERAL.STATE,GENERAL.CONNECTION,IP4.ADDRESS,IP4.GATEWAY", "device", "show"],
+        ["nmcli", "-t", "-f", "GENERAL.DEVICE,GENERAL.TYPE,GENERAL.STATE,GENERAL.CONNECTION,GENERAL.CON-UUID,GENERAL.METERED,IP4.ADDRESS,IP4.GATEWAY", "device", "show"],
+        env={"LC_ALL": "C"},
     )
     if not result.ok:
         return {}, command_problem(result)
     snapshot: dict[str, Any] = {"connected": False, "device": None, "ssid": None, "ip": None, "gateway": None}
-    for section in _nmcli_sections(result.stdout):
+    sections = _nmcli_sections(result.stdout)
+    links = {s.get("GENERAL.DEVICE"): s for s in sections
+             if s.get("GENERAL.STATE", "").startswith("100") and s.get("IP4.GATEWAY")}
+    if links and internet_settings.enabled(config):
+        # The lowest-metric physical default is the underlay even with policy routing.
+        defaults = external(config, ["ip", "-j", "route", "show", "default"], timeout=1)
+        try:
+            routes = sorted(json.loads(defaults.stdout), key=lambda r: r.get("metric", 0))
+            link = next(links[r["dev"]] for r in routes if r.get("dev") in links
+                        and links[r["dev"]].get("GENERAL.TYPE") in ("wifi", "ethernet"))
+        except (ValueError, KeyError, TypeError, StopIteration):
+            link = {}
+        metered = link.get("GENERAL.METERED", "unknown").split()
+        snapshot.update(uplink=link.get("GENERAL.DEVICE"), profile=link.get("GENERAL.CON-UUID"),
+                        uplink_gateway=link.get("IP4.GATEWAY"), link=link.get("GENERAL.TYPE"),
+                        metered=metered[0] if metered else "unknown")
+    for section in sections:
         if section.get("GENERAL.TYPE") != "wifi":
             continue
         if section.get("GENERAL.STATE", "").startswith("100"):
@@ -942,6 +961,10 @@ def collect_network_essential(scope: str, config: Mapping[str, Any], db: object)
         result.metrics.append(record(cadence, "network", "networkmanager_connectivity", connectivity_values.get(connectivity, 0), "state", source="NetworkManager", details={"state": connectivity}))
         result.events.extend(_network_transition_events(scope, db, snapshot))
 
+    if internet_settings.enabled(config):
+        from ..internet.collect import essential
+        essential(result, config, db, snapshot)
+        return result
     reachable, latency, probe_error = _internet_probe(config)
     if probe_error != "disabled":
         now = time.time()
@@ -1080,13 +1103,13 @@ def collect_network_detail(scope: str, config: Mapping[str, Any], db: object) ->
                     try:
                         result.metrics.append(record(cadence, "network", "wifi_signal_percent", float(fields[-2]), "%", source="NetworkManager", device_id=str(snapshot.get("device") or "wifi"), details={"ssid": snapshot.get("ssid")}))
                         bitrate_match = re.search(r"([0-9.]+)", fields[-1])
-                        if bitrate_match:
+                        if bitrate_match and not internet_settings.enabled(config):
                             result.metrics.append(record(cadence, "network", "wifi_bitrate_mbps", float(bitrate_match.group(1)), "Mbit/s", source="NetworkManager", device_id=str(snapshot.get("device") or "wifi")))
                     except ValueError:
                         pass
                     break
         gateway = snapshot.get("gateway")
-        if gateway:
+        if gateway and not internet_settings.enabled(config):
             timeout_seconds = max(1, int(_number(config_value(config, ("collection", "gateway_ping_timeout_seconds"), default=2), 2)))
             ping = external(config, ["ping", "-n", "-c", "1", "-W", str(timeout_seconds), str(gateway)], timeout=timeout_seconds + 1)
             match = re.search(r"time[=<]([0-9.]+)\s*ms", ping.stdout)
@@ -1096,6 +1119,10 @@ def collect_network_detail(scope: str, config: Mapping[str, Any], db: object) ->
                 result.metrics.append(record(cadence, "network", "gateway_latency_ms", float(match.group(1)), "ms", source="ping", device_id="default_gateway"))
     elif error:
         result.errors.append(f"NetworkManager: {error}")
+    if internet_settings.enabled(config):
+        from ..internet.collect import extended
+        extended(result, config, db, snapshot)
+        return result
     reachable, latency, probe_error = _internet_probe(config)
     if probe_error != "disabled":
         result.metrics.append(record(cadence, "network", "network.internet_reachable", 1 if reachable else 0, "boolean", severity="warning" if not reachable else "info", source="tcp_probe", outcome="ok" if reachable else "error", error_message=probe_error))

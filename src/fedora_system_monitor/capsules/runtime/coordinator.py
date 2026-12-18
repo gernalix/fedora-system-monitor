@@ -32,6 +32,7 @@ from fedora_system_monitor.capsules.command import (
 )
 from fedora_system_monitor.capsules.config import load_config, redact_text, validate_config
 from fedora_system_monitor.capsules.database import Database
+from fedora_system_monitor.capsules.internet import settings as internet_settings
 from fedora_system_monitor.capsules.event_jobs import send_event_job_heartbeats
 from fedora_system_monitor.capsules.eventing import (
     build_device_event,
@@ -194,6 +195,8 @@ def _alert_transition_events(signals: Iterable[AlertSignal]) -> list[dict[str, A
 def _category_alert_endpoint(
     category: str, name: str, device_id: str | None, config: dict[str, Any]
 ) -> str | None:
+    if category == internet_settings.NAMESPACE:
+        return None  # The dedicated quality producer owns this incident.
     endpoint = endpoint_key(category)
     if endpoint == "services":
         if name in SERVICE_RESOURCE_ADVISORIES:
@@ -766,6 +769,12 @@ def _run_scope(scope: str, config: dict[str, Any], db: Database) -> dict[str, An
             except Exception as exc:
                 result.errors.append(f"desktop_notifications: {type(exc).__name__}")
         metrics_inserted = db.insert_metrics(result.metrics, cadence_seconds=cadence, collector_run_id=run_id)
+        if scope in ("minute", "five_minute") and internet_settings.enabled(config):
+            from ..internet.incidents import process
+            try:
+                process(db, config, result.metrics)
+            except Exception as exc:
+                result.errors.append(f"internet_quality: {type(exc).__name__}")
         events_inserted = db.insert_events(result.events, collector_run_id=run_id)
         if result.process_snapshot is not None:
             maintenance["process_history"] = db.insert_process_snapshot(result.process_snapshot, config["process_history"])
@@ -1192,6 +1201,16 @@ def _collect_command_with_kuma_snapshot(args: argparse.Namespace, config: dict[s
             item.get("scope") == "minute" and item.get("outcome") == "error"
             for item in results
         )
+        if internet_settings.enabled(config):
+            from ..internet.delivery import publish
+            failed = minute_failed or any(
+                str(error).startswith(("internet_quality:", "network_essential:", "network_detail:"))
+                for item in results for error in item.get("errors", ())
+            )
+            try:
+                heartbeats.extend(publish(db, config, failed))
+            except Exception as exc:
+                LOGGER.warning("Internet quality delivery failed: %s", type(exc).__name__)
         discord_healthy, discord_message = _discord_exporter_service_health(
             db,
             minute_failed=minute_failed,

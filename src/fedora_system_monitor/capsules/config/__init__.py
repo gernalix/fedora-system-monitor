@@ -14,6 +14,8 @@ import tomllib
 from typing import Any, Mapping
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from ..internet import settings as internet_settings
+
 
 class ConfigError(ValueError):
     """Raised when a configuration file cannot be parsed or validated."""
@@ -21,6 +23,7 @@ class ConfigError(ValueError):
 
 DEFAULT_CONFIG: dict[str, Any] = {
     "config_version": 1,
+    "internet_quality": internet_settings.DEFAULTS,
     "monitor": {
         "hostname": "",
         "timezone": "Europe/Copenhagen",
@@ -379,6 +382,7 @@ def validate_config(config: Mapping[str, Any] | object) -> list[str]:
                 errors.append(f"{'.'.join(path)}[{index}] must be an absolute path")
 
     validate_known_keys(config, DEFAULT_CONFIG)
+    internet_settings.validate(config, errors)
     version = config.get("config_version")
     if isinstance(version, bool) or not isinstance(version, int) or version < 1:
         errors.append("config_version must be a positive integer")
