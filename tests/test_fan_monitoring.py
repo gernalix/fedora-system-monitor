@@ -66,6 +66,46 @@ class FanMonitoringTests(unittest.TestCase):
         acpi = next(r for r in self.sample() if r["details"]["chip"] == "acpi_fan")
         self.assertFalse(acpi["details"]["observed_rotating"])
 
+    def test_thinkpad_all_ones_reading_is_unavailable_and_cannot_set_peak(self):
+        self.fan.write_text("65535")
+        self.assertEqual(self.sample(), [])
+        self.fan.write_text("0")
+        self.assertFalse(self.sample()[0]["details"]["observed_rotating"])
+        self.fan.write_text("5000")
+        self.sample()
+        self.fan.write_text("65535")
+        row = self.sample()[0]
+        self.assertIsNone(row["value"])
+        self.assertFalse(row["details"]["sensor_available"])
+        self.assertEqual(row["details"]["observed_peak_rpm"], 5000)
+        self.fan.write_text("4800")
+        self.assertTrue(self.sample()[0]["details"]["hot_at_high_observed_speed"])
+
+    def test_legacy_thinkpad_peak_relearns_without_losing_stall_detection(self):
+        original = self.sample()[0]
+        key = original["device_id"]
+        known = self.db.get_state("fan.observed", {}, namespace="collector")
+        known[key]["observed_peak_rpm"] = 65535
+        self.db.set_state("fan.observed", known, namespace="collector")
+        self.fan.write_text("0")
+        row = self.sample()[0]
+        self.assertTrue(row["details"]["observed_rotating"])
+        self.assertEqual(row["details"]["observed_peak_rpm"], 0)
+        for t in (0, 60):
+            self.assertEqual(self.evaluate(t), [])
+        self.assertEqual([s.severity for s in self.evaluate(120)], ["critical"])
+        self.fan.write_text("5080")
+        self.assertEqual([s.active for s in self.evaluate(180)], [False])
+        self.assertEqual(self.db.get_state("fan.observed", {}, namespace="collector")[key]["observed_peak_rpm"], 5080)
+        self.assertTrue(self.sample()[0]["details"]["hot_at_high_observed_speed"])
+
+    def test_other_tachometers_keep_their_own_range(self):
+        (self.node("hwmon2", "other", "other") / "fan1_input").write_text("65535")
+        for _ in range(2):
+            row = next(r for r in self.sample() if r["details"]["chip"] == "other")
+            self.assertEqual(row["value"], 65535)
+            self.assertEqual(row["details"]["observed_peak_rpm"], 65535)
+
     def test_hot_stall_requires_sustained_samples_and_recovers(self):
         self.evaluate(0)
         self.fan.write_text("0")

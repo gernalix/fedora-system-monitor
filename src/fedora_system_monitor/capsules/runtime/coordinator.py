@@ -651,6 +651,9 @@ def _daily_cgroup_memory() -> dict[str, int]:
 
 @contextmanager
 def _record_daily_phase(phases: list[dict[str, Any]], name: str):
+    # A worker killed at the deadline cannot return resource_phases. Its
+    # parent already captures bounded stderr, including these INFO markers.
+    log_record(LOGGER, "daily_begin", phase=name)
     started = time.monotonic()
     cpu_started = time.process_time()
     before = _daily_cgroup_memory()
@@ -661,6 +664,7 @@ def _record_daily_phase(phases: list[dict[str, Any]], name: str):
         worker_cpu_ms = round((time.process_time() - cpu_started) * 1000)
         phases.append({"phase": name, "wall_ms": wall_ms, "worker_cpu_ms": worker_cpu_ms,
                        "memory_before": before, "memory_after": _daily_cgroup_memory()})
+        log_record(LOGGER, "daily_end", phase=name)
 
 
 def _maintenance_daily(config: dict[str, Any], db: Database) -> dict[str, Any]:
@@ -920,7 +924,7 @@ def _run_isolated_scope(args: argparse.Namespace, scope: str, config: dict[str, 
         "weekly": 900,
         "software_event": 120,
     }
-    boundary_id = _latest_collector_run_id(db, scope)
+    boundary_id = _latest_collector_run_id(db)
     command = [
         sys.executable,
         "-m",
@@ -994,11 +998,10 @@ def _run_isolated_scope(args: argparse.Namespace, scope: str, config: dict[str, 
             "errors": [reason], "alert_transitions": 0, "maintenance": {}, "subprocess": diagnostics}
 
 
-def _latest_collector_run_id(db: Database, scope: str) -> int:
-    rows = db.query(
-        "SELECT COALESCE(MAX(id), 0) AS boundary_id FROM collector_runs WHERE name = ?",
-        (scope,),
-    )
+def _latest_collector_run_id(db: Database) -> int:
+    # New runs append after the same rowid boundary for every scope.
+    # Filter by scope during recovery, avoiding a scan of all its prior runs.
+    rows = db.query("SELECT COALESCE(MAX(id), 0) AS boundary_id FROM collector_runs")
     return int(rows[0]["boundary_id"] or 0)
 
 

@@ -1215,6 +1215,11 @@ def collect_fans(scope: str, config: Mapping[str, Any], db: object) -> Collectio
     root = SYS_ROOT / "class" / "hwmon"
     saved = state_get(db, "fan.observed", {})
     known = dict(saved) if isinstance(saved, Mapping) else {}
+    # A cold-start 0xffff sample on the ThinkPad EC can pin the learned
+    # maximum indefinitely. Keep the expected channel for stall detection.
+    for key, old in known.items():
+        if old.get("chip") == "thinkpad" and old.get("observed_peak_rpm") == 0xFFFF:
+            known[key] = {**old, "observed_peak_rpm": 0}
     boot_id = _read(PROC_ROOT / "sys/kernel/random/boot_id").strip()
     load_fields = _read(PROC_ROOT / "loadavg").split()
     load = _number(load_fields[0], math.nan) if load_fields else math.nan
@@ -1247,13 +1252,13 @@ def collect_fans(scope: str, config: Mapping[str, Any], db: object) -> Collectio
                 continue
             seen.add(device_id)
             rpm = _number(_read(path).strip(), math.nan)
-            if not math.isfinite(rpm) or not 0 <= rpm <= 100000:
+            if not 0 <= rpm <= 100000 or (chip == "thinkpad" and rpm == 0xFFFF):
                 continue
             readable.add(device_id)
             old = known.get(device_id, {})
             peak = max(float(old.get("observed_peak_rpm", 0)), rpm)
             details = {**context, "chip": chip, "channel": index, "sensor_id": identity,
-                       "observed_rotating": peak > 0, "observed_peak_rpm": peak,
+                       "observed_rotating": peak > 0 or device_id in known, "observed_peak_rpm": peak,
                        "sensor_available": True}
             if peak > 0:
                 known[device_id] = {"chip": chip, "channel": index, "sensor_id": identity,

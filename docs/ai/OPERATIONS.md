@@ -235,6 +235,26 @@ database occupava 6,1 GiB e le pagine libere circa 2 MiB: non c'era
 abbastanza spazio recuperabile da giustificare la compattazione per
 questo sintomo. Il dato vale per quel campione, non per ogni backup.
 
+### Costo del journal e manutenzioni interrotte
+
+Su Fedora con journalctl 262, il filtro dell’avvio corrente in testa
+alla ricerca del minuto può comportare molte letture dei file del journal.
+FSM passa il medesimo `_BOOT_ID` in fondo ai filtri di systemd e degli
+eventi. Con identificativo non valido resta `-b`. Il confronto va fatto
+sulla stessa finestra temporale con gli stessi campi, includendo i registri
+ruotati. Verificare anche la continuità di `service.resource_scan`.
+
+Il coordinatore memorizza il massimo ID di tutte le raccolte prima di
+avviare il worker. Il recupero richiede comunque lo stesso ambito e una
+riga più recente. Questo evita di scorrere tutte le esecuzioni del minuto.
+
+Con log INFO il worker giornaliero scrive `daily_begin` e `daily_end`
+con il solo nome della fase. In caso di timeout, cercare in
+`collector_runs.details_json` il campo `subprocess.stderr`, limitato a
+1 000 caratteri. Un inizio senza fine indica l’ultima fase osservata.
+Se la diagnostica è troncata o assente, la fase rimane incerta. In caso
+di successo consultare le durate e i contatori in `resource_phases`.
+
 ## Procedura per agenti
 
 1. **Prepara.** Apri `AGENTS.md` e `project-capsule.yaml` nella radice; verifica con `git status --short --branch` e `git rev-parse HEAD` quale sorgente stai leggendo.

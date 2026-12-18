@@ -139,15 +139,24 @@ def journal_identity(event):
     return None
 
 
-def journal_window(config, since, until):
+def journal_window(config, since, until, *, boot=""):
     fields = "MESSAGE_ID,UNIT,USER_UNIT,_UID,_PID,_SYSTEMD_USER_UNIT,CPU_USAGE_NSEC,MEMORY_PEAK"
     # On Fedora's journalctl 262, walking forward with both time bounds
     # can return an empty result even when the interval contains matches.
     # Accounting only adds counts and CPU time or takes the maximum peak.
-    cmd = ["journalctl", "-b", "--no-pager", "-q", "-o", "json",
+    # -b adds a broad boot match first. On journalctl 262 the same match
+    # last avoids scanning large boot indexes before the manager filters.
+    # Keep every journal (including rotated files) and the original bounds.
+    boot_id = boot.replace("-", "")
+    explicit = re.fullmatch(r"[0-9a-f]{32}", boot_id) and boot_id != "0" * 32
+    cmd = ["journalctl", "--no-pager", "-q", "-o", "json",
            f"--output-fields={fields}", f"--since=@{since:.6f}", f"--until=@{until:.6f}",
            "--reverse", "--lines=4097", "_COMM=systemd", f"MESSAGE_ID={USAGE}", f"MESSAGE_ID={RESTART}",
            f"MESSAGE_ID={STARTED}", f"MESSAGE_ID={FAILED}"]
+    if explicit:
+        cmd.append("_BOOT_ID=" + boot_id)
+    else:
+        cmd.insert(1, "-b")
     result = external(config, cmd, timeout=5, max_output=4_000_000)
     lines = result.stdout.splitlines()
     if not result.ok or len(lines) > 4096 or len(result.stdout) >= 4_000_000:
@@ -447,7 +456,7 @@ def collect_unit_resources(scope, config, db):
     confirmed = set()
     expected = previous.get("boot") == boot and 20 <= elapsed <= MAX_WINDOW and abs(wall - since - elapsed) < 2
     if expected:
-        journal = journal_window(config, since + .000001, wall)
+        journal = journal_window(config, since + .000001, wall, boot=boot)
         if journal is not None:
             observe_running_services(config, prior_findings, samples, journal)
             deadline = time.monotonic() + 2

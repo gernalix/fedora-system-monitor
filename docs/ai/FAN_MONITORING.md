@@ -31,6 +31,18 @@ il controllo delle ventole, i provider o le destinazioni di backup.
   1 200 s. Le ricevute interrotte non indicano la fase precisa. Verificare
   il costo delle letture a cache fredda senza ridurre i controlli SQLite.
 
-Next action — riprodurre le due condizioni con fixture isolate e confrontare
-i risultati prima e dopo. Tenere separati i test locali dal riscontro sul
-ciclo pianificato e preservare i dati storici.
+- [x] Per il solo chip `thinkpad`, 65 535 viene trattato come lettura
+  non disponibile. Un canale già noto resta sorvegliato, anche se il
+  primo valore successivo è zero. Si riapprende il picco dalle letture
+  valide senza modificare lo storico. Il picco osservato non è il regime
+  nominale dichiarato dal produttore.
+- [x] Riproducendo 18 777 campioni su hwmon simulato, i campioni a
+  temperatura almeno 95 °C con alta rotazione riconosciuta passano da
+  316 a 613 su 718. La differenza riguarda la classificazione.
+- [x] PASS_LOCAL Fedora, `PYTHONPATH=src:tests PYTHONWARNINGS=error python3 -B -m unittest -q test_unit_resources test_fan_monitoring`
+  (33 test, exit 0). I due casi di regressione ThinkPad fallivano prima
+  della correzione.
+
+Next action — confrontare le finestre del journal con entrambi i filtri,
+misurare il controllo del backup isolato e verificare separatamente il
+runtime installato. Nessuna sostituzione del controllo di integrità.

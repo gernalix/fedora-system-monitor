@@ -18,9 +18,12 @@ from fedora_system_monitor.capsules.runtime.coordinator import (
     _backfill,
     _derived_recoveries,
     _hook_command,
+    _latest_collector_run_id,
     _persist_signals,
+    _record_daily_phase,
     _run_isolated_scope,
     _run_scope,
+    _subprocess_diagnostics,
 )
 from fedora_system_monitor.capsules.alerting import AlertSignal
 from fedora_system_monitor.capsules.collectors import CollectionResult
@@ -130,6 +133,22 @@ class AppTests(unittest.TestCase):
                 else:
                     self.assertEqual(result, stored)
         self.assertEqual(summary["current"], [{"device_id": "fixture"}])
+
+    def test_daily_phase_markers_fit_the_worker_failure_receipt(self) -> None:
+        phases = []
+        names = ("summary", "backup_copy", "backup_prefetch", "backup_integrity",
+                 "retention", "summary_index", "live_integrity")
+        with self.assertLogs("fedora-system-monitor", level="INFO") as captured:
+            for name in names:
+                with _record_daily_phase(phases, name):
+                    self.assertEqual(json.loads(captured.records[-1].getMessage()),
+                                     {"event": "daily_begin", "phase": name})
+        # A killed worker never emits the closing marker for its last phase.
+        stderr = "\n".join(record.getMessage() for record in captured.records[:-1])
+        receipt = _subprocess_diagnostics(CommandResult((), 124, "", stderr, 1200000, timed_out=True))
+        self.assertEqual(receipt["stderr"], stderr)
+        self.assertEqual(json.loads(stderr.splitlines()[-1])["phase"], "live_integrity")
+        self.assertEqual([p["phase"] for p in phases], list(names))
 
     def test_daily_records_full_integrity_result_and_validates_backup(self) -> None:
         module = "fedora_system_monitor.capsules.runtime.coordinator"
@@ -250,6 +269,22 @@ class AppTests(unittest.TestCase):
             self.assertEqual(payload["metrics"], 33)
             self.assertEqual(payload["hardware_inventory"], 17)
             self.assertEqual([row["outcome"] for row in rows], ["partial"])
+
+    def test_recovery_uses_one_append_boundary_and_still_filters_by_scope(self):
+        with Database(":memory:") as db:
+            self.assertEqual(_latest_collector_run_id(db), 0)
+            db.record_collector_run("minute", outcome="partial", metrics_inserted=3)
+            other = db.start_collector_run("hourly")
+            self.assertEqual(_latest_collector_run_id(db), other)
+
+            def interrupted(*args, **kwargs):
+                db.record_collector_run("minute", outcome="partial", metrics_inserted=7)
+                db.record_collector_run("daily", outcome="ok", metrics_inserted=11)
+                return CommandResult((), 1, "", "", 250)
+
+            with patch("fedora_system_monitor.capsules.runtime.coordinator.run_command", interrupted):
+                result = _run_isolated_scope(Namespace(config=self.config), "minute", {}, db)
+            self.assertEqual((result["outcome"], result["metrics"]), ("partial", 7))
 
     def test_worker_timeout_updates_only_its_own_run_and_keeps_committed_counts(self):
         import os

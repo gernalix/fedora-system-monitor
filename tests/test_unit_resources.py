@@ -267,12 +267,24 @@ class UnitResources(unittest.TestCase):
         untrusted = {**event, "_SYSTEMD_USER_UNIT": "web.service"}
         with patch.object(scanner, "external", return_value=SimpleNamespace(ok=True,
                           stdout="\n".join(map(json.dumps, (event, untrusted, {**event, "MESSAGE_ID": scanner.FAILED}))))) as call:
-            counters = scanner.journal_window({}, 1000, 1060)[self.unit]
+            boot = "01234567-89ab-cdef-0123-456789abcdef"
+            counters = scanner.journal_window({}, 1000, 1060, boot=boot)[self.unit]
             self.assertEqual((counters["restarts"], counters["failed_runs"]), (1, 1))
             command = call.call_args.args[1]
+            self.assertNotIn("-b", command)
+            self.assertEqual(command[-1], "_BOOT_ID=" + boot.replace("-", ""))
             for option in ("--since=@1000.000000", "--until=@1060.000000",
-                           "--reverse", "--lines=4097"):
+                           "--reverse", "--lines=4097", "_COMM=systemd",
+                           *("MESSAGE_ID=" + kind for kind in (scanner.USAGE, scanner.RESTART,
+                                                              scanner.STARTED, scanner.FAILED))):
                 self.assertIn(option, command)
+
+    def test_journal_never_drops_the_boot_filter(self):
+        response = SimpleNamespace(ok=True, stdout="")
+        with patch.object(scanner, "external", return_value=response) as call:
+            for boot in ("", "bad", "0" * 32):
+                self.assertEqual(scanner.journal_window({}, 1000, 1060, boot=boot), {})
+                self.assertIn("-b", call.call_args.args[1])
 
 
 class SparseJobRecovery(unittest.TestCase):
