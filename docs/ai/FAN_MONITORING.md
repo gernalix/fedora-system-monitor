@@ -43,6 +43,19 @@ il controllo delle ventole, i provider o le destinazioni di backup.
   (33 test, exit 0). I due casi di regressione ThinkPad fallivano prima
   della correzione.
 
-Next action — confrontare le finestre del journal con entrambi i filtri,
-misurare il controllo del backup isolato e verificare separatamente il
-runtime installato. Nessuna sostituzione del controllo di integrità.
+- [x] Su Fedora, ramo `588dfa9`, `mv-workflow check --select test_full`
+  ha superato 581 test e le verifiche di Chrome e sintassi. Anche
+  `--select lint` è riuscito. Entrambi con exit 0 e PASS_LOCAL. Il piano
+  lascia senza mappatura questa nota, verificata anche con `git diff --check`.
+- [x] Journal del minuto su 18 finestre a ordine alternato. Stesso insieme
+  di righe con molteplicità e campi completi per ogni finestra, 1 506
+  risultati confrontati. Mediana 37,4 ms prima e 10,4 ms dopo.
+- [x] Prova di `Database.backup` con 278 000 righe sintetiche, 289 MiB
+  su NVMe e rilevamento rotazionale simulato. Mediana del controllo
+  completo inclusa la preparazione a cache fredda 3,10 → 0,66 s su
+  quattro coppie, a cache calda 0,76 → 0,61 s su due coppie. Non è una
+  misura del backup di produzione.
+
+Next action — validare il ciclo notturno sul runtime aggiornato tramite
+la ricevuta del worker. Se manca il deploy, verificare prima la base
+installata per preservare le altre modifiche locali.

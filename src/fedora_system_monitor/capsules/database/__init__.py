@@ -9,11 +9,12 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from contextlib import AbstractContextManager, contextmanager, nullcontext
+from contextlib import AbstractContextManager, ExitStack, contextmanager, nullcontext
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 import math
+import mmap
 import os
 from pathlib import Path
 import socket
@@ -508,6 +509,52 @@ _MIGRATION_7_STATEMENTS = (
     "ON periodic_metrics(device_id, id DESC) "
     "WHERE name='service.active' AND device_id IS NOT NULL",
 )
+
+
+def _rotational_backup(source: Path, destination: Path) -> bool:
+    """Only consider large copies on a separate, known rotational device."""
+    try:
+        info = destination.stat()
+        if not 64 * 1024**2 <= info.st_size <= 8 * 1024**3 or source.stat().st_dev == info.st_dev:
+            return False
+        device = f"{os.major(info.st_dev)}:{os.minor(info.st_dev)}"
+        return (Path("/sys/dev/block") / device / "queue/rotational").read_text().strip() == "1"
+    except OSError:
+        return False
+
+
+def _backup_headroom(size: int) -> bool:
+    """Leave a third of available RAM free for other work. Unknown pressure skips the hint."""
+    try:
+        memory = Path("/proc/meminfo").read_text().splitlines()
+        available = int(next(line.split()[1] for line in memory if line.startswith("MemAvailable:"))) * 1024
+        pressure = Path("/proc/pressure/memory").read_text().splitlines()
+        full = next(line for line in pressure if line.startswith("full "))
+        avg10 = float(next(field[6:] for field in full.split() if field.startswith("avg10=")))
+        return available >= max(4 * 1024**3, size * 3 // 2) and 0 <= avg10 < 2
+    except (OSError, ValueError, IndexError, StopIteration):
+        return False
+
+
+def _prefetch_backup(path: Path, stack: ExitStack) -> bool:
+    # Keep pages reclaimable. Never dereference the mapping in Python or
+    # SQLite. Linux MADV_POPULATE_READ returns an error on a failed read.
+    # Some Python builds omit the constant from <asm-generic/mman-common.h>.
+    populate = getattr(mmap, "MADV_POPULATE_READ", 22)
+    chunk = 256 * 1024**2
+    try:
+        file = stack.enter_context(path.open("rb"))
+        pages = stack.enter_context(mmap.mmap(file.fileno(), 0, access=mmap.ACCESS_READ))
+        for offset in range(0, len(pages), chunk):
+            if not _backup_headroom(len(pages)):
+                break
+            pages.madvise(populate, offset, min(chunk, len(pages) - offset))
+        else:
+            return True
+    except (OSError, ValueError, OverflowError, MemoryError, AttributeError):
+        pass
+    stack.close()
+    return False
 
 
 class Database(AlertStorageMixin, RetentionStorageMixin):
@@ -1416,10 +1463,16 @@ class Database(AlertStorageMixin, RetentionStorageMixin):
             with observe_phase("backup_copy") if observe_phase else nullcontext():
                 with self._connection() as source:
                     source.backup(target)
-            with observe_phase("backup_integrity") if observe_phase else nullcontext():
-                result = target.execute("PRAGMA integrity_check").fetchone()[0]
-                if result != "ok":
-                    raise StorageError(f"backup integrity check failed: {result}")
+            with ExitStack() as pages:
+                if observe_phase and _rotational_backup(self.path, target_path):
+                    with observe_phase("backup_prefetch"):
+                        if _prefetch_backup(target_path, pages):
+                            # Connection-local, applies only to checking this copy.
+                            target.execute("PRAGMA cache_size = -32768")
+                with observe_phase("backup_integrity") if observe_phase else nullcontext():
+                    result = target.execute("PRAGMA integrity_check").fetchone()[0]
+                    if result != "ok":
+                        raise StorageError(f"backup integrity check failed: {result}")
         finally:
             target.close()
         try:

@@ -6,8 +6,9 @@ from pathlib import Path
 import sqlite3
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
+from fedora_system_monitor.capsules import database as storage
 from fedora_system_monitor.capsules.database import Database, SCHEMA_VERSION, StorageError
 from fedora_system_monitor.capsules.reporting import build_daily_summary
 
@@ -744,6 +745,79 @@ class DatabaseTests(unittest.TestCase):
         self.assertEqual(len(rows), 5)
         self.assertEqual({r["id"] for r in metrics_report(self.database_path)}, {r["id"] for r in rows})
         self.assertEqual(self.db.query("SELECT COUNT(*) AS n FROM periodic_metrics")[0]["n"], 7)
+
+    def test_backup_prefetch_requires_rotational_media_and_headroom(self):
+        source, target = MagicMock(), MagicMock()
+        source.stat.return_value.st_dev = 1
+        target.stat.return_value.st_dev = 2
+        target.stat.return_value.st_size = 6 * 1024**3
+        with patch.object(Path, "read_text", return_value="1\n"):
+            self.assertTrue(storage._rotational_backup(source, target))
+            self.assertFalse(storage._rotational_backup(target, target))
+            target.stat.return_value.st_size = 1024
+            self.assertFalse(storage._rotational_backup(source, target))
+        target.stat.return_value.st_size = 6 * 1024**3
+        with patch.object(Path, "read_text", return_value="0\n"):
+            self.assertFalse(storage._rotational_backup(source, target))
+        with patch.object(Path, "read_text", side_effect=OSError):
+            self.assertFalse(storage._rotational_backup(source, target))
+            self.assertFalse(storage._backup_headroom(1))
+        for gib, psi, ok in ((12, 0.1, True), (8, 0.0, False), (16, 2.3, False)):
+            with patch.object(Path, "read_text", side_effect=[
+                f"MemAvailable: {gib * 1024**2} kB\n", f"full avg10={psi} avg60=0.01\n"
+            ]):
+                self.assertEqual(storage._backup_headroom(6 * 1024**3), ok)
+
+    def test_backup_prefetch_and_its_fallback_always_check_the_same_copy(self):
+        from contextlib import contextmanager
+
+        @contextmanager
+        def observe(name):
+            phases.append(name)
+            yield
+
+        connect = sqlite3.connect
+        for outcome in ("prepared", "pressure", "unsupported"):
+            with self.subTest(outcome=outcome):
+                phases, statements = [], []
+                copy = self.database_path.with_name(outcome + ".sqlite3")
+
+                def traced(path, **kwargs):
+                    conn = connect(path, **kwargs)
+                    if path == str(copy):
+                        conn.set_trace_callback(statements.append)
+                    return conn
+
+                pages = MagicMock()
+                pages.__enter__.return_value = pages
+                pages.__len__.return_value = 256 * 1024**2 + 4096
+                if outcome == "unsupported":
+                    pages.madvise.side_effect = OSError("unsupported hint")
+                with patch.object(storage, "_rotational_backup", return_value=True), \
+                        patch.object(storage, "_backup_headroom", side_effect=[True, outcome != "pressure"]), \
+                        patch.object(storage.mmap, "mmap", return_value=pages), \
+                        patch.object(storage.sqlite3, "connect", side_effect=traced):
+                    self.db.backup(copy, observe_phase=observe)
+                self.assertEqual(phases, ["backup_copy", "backup_prefetch", "backup_integrity"])
+                self.assertEqual(pages.madvise.call_count, 2 if outcome == "prepared" else 1)
+                pages.__exit__.assert_called_once()
+                self.assertEqual("PRAGMA cache_size = -32768" in statements, outcome == "prepared")
+                self.assertEqual(statements.count("PRAGMA integrity_check"), 1)
+                self.assertNotIn("PRAGMA quick_check", statements)
+
+    def test_missing_prefetch_does_not_hide_failed_backup_integrity(self):
+        from contextlib import nullcontext
+
+        with closing(sqlite3.connect(self.database_path)) as source:
+            source.execute("CREATE TABLE invalid_test (n INTEGER CHECK (n > 0))")
+            source.execute("PRAGMA ignore_check_constraints=ON")
+            source.execute("INSERT INTO invalid_test VALUES (-1)")
+            source.commit()
+        copy = self.database_path.with_name("invalid.sqlite3")
+        with patch.object(storage, "_rotational_backup", return_value=True), \
+                patch.object(storage, "_backup_headroom", return_value=False), \
+                self.assertRaisesRegex(StorageError, "backup integrity check failed"):
+            self.db.backup(copy, observe_phase=lambda _: nullcontext())
 
     def test_summary_backup_integrity_and_index_checks(self) -> None:
         start = datetime(2026, 7, 9, tzinfo=timezone.utc)

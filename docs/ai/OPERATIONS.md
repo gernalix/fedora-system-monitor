@@ -7,7 +7,7 @@ CADENCE.hourly=Software/update snapshot,DNF and Flatpak history deltas,manual me
 CADENCE.daily=Full inventories,detailed SMART/NVMe,battery health,Btrfs device and scrub health,directory sizes,DB integrity,backup,retention,daily summary,and unit validation
 CADENCE.daily_summary=Daily maintenance builds the optional idx_metrics_daily_other_latest index after the verified backup and retention. The report also reads older backups without that index. The first build can briefly hold the SQLite writer.
 CADENCE.daily_integrity=The daily integrity metric comes from the full live database check after retention. The online backup still has its own full validation before retention. If daily maintenance aborts before producing a full live result, a quick check attempts to preserve live health diagnostics and the original maintenance failure remains authoritative.
-CADENCE.daily_resources=Daily maintenance includes numeric resource_phases records in the collector-run receipt and journal output for summary, backup copy, backup integrity, retention, summary index and live integrity. Each record includes phase wall time, worker CPU and available cgroup memory counters at the start and end. The memory peak covers the whole invocation up to that point.
+CADENCE.daily_resources=Daily maintenance includes numeric resource_phases records in the collector-run receipt and journal output for summary, backup copy, optional backup prefetch, backup integrity, retention, summary index and live integrity. Each record includes phase wall time, worker CPU and available cgroup memory counters at the start and end. The memory peak covers the whole invocation up to that point.
 CADENCE.weekly=Full self-validation,systemd verify,database growth,index and integrity checks,retention,inventory comparison,configuration validation,and source availability
 CADENCE.alert_state=Metric conditions share one SQLite transaction per collection. Release it before external commands and notification delivery. After a timeout the coordinator records failure on its own interrupted run with counts of committed samples. The Kuma category message includes the failed scope. The configured deadlines still apply.
 CADENCE.fast_lock=Minute collection and its Kuma heartbeats never wait for a maintenance-held slow lock. Due five/fifteen-minute work is explicitly deferred without advancing last-success and retried by the next fast tick; existing alerts remain active. Explicit slow jobs retain normal locking and failures.
@@ -234,6 +234,29 @@ e pagine già libere, senza riscrivere il file. Nella stessa verifica il
 database occupava 6,1 GiB e le pagine libere circa 2 MiB: non c'era
 abbastanza spazio recuperabile da giustificare la compattazione per
 questo sintomo. Il dato vale per quel campione, non per ogni backup.
+
+### Lettura della copia giornaliera su supporto rotazionale
+
+Per la copia giornaliera su un altro dispositivo identificato come
+rotazionale da sysfs, fra 64 MiB e 8 GiB inclusi, FSM può preparare le
+pagine prima di `backup_integrity`. La fase `backup_prefetch` usa una
+mappatura in sola lettura e `MADV_POPULATE_READ` su blocchi di 256 MiB.
+La memoria dei file resta recuperabile dal kernel. Il processo non
+accede ai dati attraverso la mappatura.
+
+Prima di ogni blocco servono almeno 4 GiB disponibili e almeno 1,5 volte
+la dimensione del file. La pressione di memoria PSI full media su 10 s
+deve essere inferiore al 2%. Una misura assente, pressione eccessiva
+o un suggerimento non supportato interrompono la preparazione. Solo se
+completa, la cache pagine SQLite della connessione alla copia passa a
+32 MiB fino alla chiusura. La presenza della fase indica un tentativo.
+
+In tutti i casi SQLite esegue il controllo completo sulla destinazione
+prima della retention. Il controllo completo sul database attivo dopo
+la retention resta indipendente. Per verificare l'effetto sul ciclo
+ordinario sommare preparazione e controllo della copia, confrontare attese
+I/O e pressione di memoria, verificare entrambe le integrità e distinguere
+eventuali errori di inventario dal superamento del limite di 1 200 s.
 
 ### Costo del journal e manutenzioni interrotte
 
