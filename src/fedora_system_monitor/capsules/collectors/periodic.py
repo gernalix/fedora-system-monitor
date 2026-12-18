@@ -819,11 +819,10 @@ def _nmcli_sections(output: str) -> list[dict[str, str]]:
 
 
 def _network_manager_snapshot(config: Mapping[str, Any]) -> tuple[dict[str, Any], str | None]:
-    result = external(
-        config,
-        ["nmcli", "-t", "-f", "GENERAL.DEVICE,GENERAL.TYPE,GENERAL.STATE,GENERAL.CONNECTION,GENERAL.CON-UUID,GENERAL.METERED,IP4.ADDRESS,IP4.GATEWAY", "device", "show"],
-        env={"LC_ALL": "C"},
-    )
+    fields = "GENERAL.DEVICE,GENERAL.TYPE,GENERAL.STATE,GENERAL.CONNECTION,IP4.ADDRESS,IP4.GATEWAY"
+    if internet_settings.enabled(config):
+        fields += ",GENERAL.CON-UUID,GENERAL.METERED"
+    result = external(config, ["nmcli", "-t", "-f", fields, "device", "show"], env={"LC_ALL": "C"})
     if not result.ok:
         return {}, command_problem(result)
     snapshot: dict[str, Any] = {"connected": False, "device": None, "ssid": None, "ip": None, "gateway": None}

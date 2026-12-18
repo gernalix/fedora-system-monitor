@@ -192,6 +192,7 @@ def report(path, config, period="24h", limit=20, now=None):
     return {"period": period, "enabled": policy["enabled"] and config["collection"]["internet_check_enabled"],
             "healthy": healthy if snapshot else None, "message": message if snapshot else "Nessun campione",
             "current": snapshot, "baseline": baseline, "minimum": policy["min_samples"],
+            "policy": {k: v for k, v in policy.items() if k not in ("telegram", "kuma")},
             "primary": policy["primary"], "latest_valid": latest, "availability": _availability(hours),
             "observed_paths": len({h["path"]["id"] for h in hours}),
             "speed_distribution": {d: history.distribution([s[d]["mbps"] for s in relevant if history.usable(s, d)])

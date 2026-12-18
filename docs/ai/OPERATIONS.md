@@ -1,6 +1,8 @@
 CADENCE.minute=CPU total,load,RAM available and used,swap,critical filesystems,essential Internet,battery,power,fan tachometers,and monitored services
 CADENCE.five_minute=All relevant local mounts and inodes,Telegram cumulative free-space delta,interface counters and rates,Wi-Fi,IP,gateway,latency,Internet,temperatures,top five processes,process and zombie counts,file descriptors,failed services,and external disks
 CADENCE.fifteen_minute=Disk I/O and rates,recent kernel I/O errors,VPN,network stability,Wi-Fi disconnect count,expected mounts,and privacy-bounded copy or backup processes
+CADENCE.internet_quality=Existing fast minute and five_minute workers, UTC hourly slot for the adaptive test within five_minute, one delayed alternate verification per episode. No route changes and no additional timer. Skip busy, metered or unknown paths. Read internet --period 24h or 7d,30d,90d and --incidents or --json.
+CADENCE.internet_deploy=See docs/human/internet-quality.md for scoped rehearsal, install, rollback, private state, authenticated Kuma setup, and marker readback. A paused or missing monitor and an uninstalled source are not active monitoring.
 CADENCE.hourly=Software/update snapshot,DNF and Flatpak history deltas,manual metadata deltas,database and journal size,non-waking SMART summary,uptime,boot,reboot advice,and kernel comparison
 CADENCE.daily=Full inventories,detailed SMART/NVMe,battery health,Btrfs device and scrub health,directory sizes,DB integrity,backup,retention,daily summary,and unit validation
 CADENCE.daily_summary=Daily maintenance builds the optional idx_metrics_daily_other_latest index after the verified backup and retention. The report also reads older backups without that index. The first build can briefly hold the SQLite writer.

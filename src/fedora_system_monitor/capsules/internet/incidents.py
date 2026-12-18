@@ -263,6 +263,3 @@ def process(db, config, metrics, now=None):
         if MINUTE in samples:
             history.rollup(db, now)
         _process(db, config, samples, now)
-        for name, key in ((MINUTE, "minute"), (DETAIL, "detail")):
-            if name in samples:
-                db.set_state("last:" + key, samples[name].get("at", now), namespace=NAMESPACE)

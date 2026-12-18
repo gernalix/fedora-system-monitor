@@ -25,6 +25,34 @@ journal_lookback_minutes = 20
 # remain available when explicitly requested.
 smart_periodic_skip_model_patterns = ["T7 Shield"]
 
+# Existing fast timer only. See docs/human/internet-quality.md before enabling.
+[internet_quality]
+enabled = false
+telegram = false
+kuma = false
+minute_seconds = 60
+detail_seconds = 300
+speed_seconds = 3600
+diagnostic_seconds = 300
+ping_count = 30
+tcp_timeout_seconds = 1.5
+speed_timeout_seconds = 19
+monthly_gb = 72.0
+max_test_mib = 72
+busy_download_mbps = 5.0
+busy_upload_mbps = 2.0
+primary = "frankfurt-105"
+secondary = "amsterdam-94"
+baseline_days = 14
+min_samples = 24
+warning_drop_percent = 40
+critical_drop_percent = 70
+latency_factor = 2.0
+loss_percent = 5.0
+confirm_samples = 2
+recovery_samples = 2
+cooldown_seconds = 21600
+
 [services]
 auto_detect = true
 retired = ["user:workflowy-roadmap-sync.service", "user:livinggaul-x-source-availability.service", "user:c3-writer.service", "user:c3-web.service", "user:c3-symphony.service", "user:c3-runtime.service"]

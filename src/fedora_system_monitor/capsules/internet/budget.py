@@ -164,6 +164,8 @@ def _run(config, db, detail, now):
     if busy(policy, detail.get("rates", {}).get(interface, {})):
         return {**context, "status": "busy_interval"}
     before = counters(interface)
+    if before is None:
+        return {**context, "status": "counters_unavailable"}
     reserved = charge(limit * MIB, None)
     ledger["charged"] = ledger.get("charged", 0) + reserved
     ledger["attempts"] = ledger.get("attempts", 0) + 1
@@ -177,8 +179,6 @@ def _run(config, db, detail, now):
         ledger["next_regular"] = now + policy["speed_seconds"] * .75
     # A killed worker cannot spend the same allowance again after restart.
     _save(db, ledger_key, ledger)
-    if diagnostic:
-        _save(db, "diagnostic", {})
     measured = measure(config, identity, server, limit)
     delta = deltas(before, counters(interface))
     observed = sum(delta) if delta is not None else None

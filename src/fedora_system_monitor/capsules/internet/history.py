@@ -13,7 +13,7 @@ from .settings import DAY, NAMESPACE
 
 
 def read(query, name, start, end):
-    rows = query("SELECT timestamp_utc, details_json FROM periodic_metrics "
+    rows = query("SELECT timestamp_utc, details_json FROM periodic_metrics INDEXED BY idx_metrics_name_time "
                  "WHERE category='network' AND name=? AND timestamp_utc>=? AND timestamp_utc<? "
                  "AND source=? ORDER BY timestamp_utc,id", (name, utc(start), utc(end), SOURCE))
     for row in rows:

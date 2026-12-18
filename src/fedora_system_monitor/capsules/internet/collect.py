@@ -25,7 +25,8 @@ def metric(cadence, name, value, unit, details=None, **options):
 
 
 def _due(db, key, now, step):
-    previous = db.get_state("last:" + key, 0, namespace=NAMESPACE)
+    state = db.get_state("decision", {}, namespace=NAMESPACE)
+    previous = state.get(key, {}).get("at", state.get(key + "_at", 0))
     return int(now // step) != int(previous // step)
 
 
@@ -66,7 +67,9 @@ def extended(result, config, db, snapshot):
     policy = config["internet_quality"]
     now = time.time()
     request = db.get_state("diagnostic", {}, namespace=NAMESPACE)
-    diagnostic = request and request["due"] <= now < request["until"]
+    diagnostic = (request and request["due"] <= now < request["until"]
+                  and request["id"] != db.get_state("budget:" + budget.month(now), {},
+                                                     namespace=NAMESPACE).get("last_diagnostic"))
     if not _due(db, "detail", now, policy["detail_seconds"]) and not diagnostic:
         return
     rates = {}

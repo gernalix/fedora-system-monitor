@@ -81,6 +81,10 @@ def validate(config, errors):
                       ("diagnostic_seconds", 300), ("speed_seconds", 300)):
         if policy[key] % step:
             errors.append(f"{prefix}{key} must be a multiple of {step}")
+    if policy["speed_seconds"] % policy["detail_seconds"]:
+        errors.append(prefix + "speed_seconds must align with detail_seconds")
+    if policy["detail_seconds"] % policy["minute_seconds"]:
+        errors.append(prefix + "detail_seconds must align with minute_seconds")
     if policy["warning_drop_percent"] >= policy["critical_drop_percent"]:
         errors.append(prefix + "warning drop must precede critical drop")
     if policy["min_samples"] > policy["baseline_days"] * DAY / policy["speed_seconds"]:

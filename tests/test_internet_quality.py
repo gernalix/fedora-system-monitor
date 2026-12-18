@@ -1,7 +1,8 @@
 """Synthetic local probes and v8 history; no network or delivery allowed."""
 from __future__ import annotations
 
-from contextlib import redirect_stdout
+from argparse import Namespace
+from contextlib import ExitStack, redirect_stdout
 from copy import deepcopy
 from datetime import datetime, timezone
 from io import StringIO
@@ -9,10 +10,11 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 from zoneinfo import ZoneInfo
 
 from fedora_system_monitor.app import main
+from fedora_system_monitor.capsules.collectors import periodic
 from fedora_system_monitor.capsules.collectors.model import CollectionResult
 from fedora_system_monitor.capsules.command import CommandResult, exclusive_lock
 from fedora_system_monitor.capsules.config import load_config, validate_config
@@ -479,3 +481,111 @@ class QualityTests(unittest.TestCase):
         self.assertTrue(self.db.query("SELECT 1 FROM periodic_metrics WHERE name=?", (collect.HOUR,)))
         self.assertEqual(self.db.integrity_check(), ["ok"])
         self.assertFalse(self.db.query("PRAGMA foreign_key_check"))
+
+    def test_fast_timer_uses_one_quality_channel_with_slow_lock(self):
+        result = NotificationResult("uptime-kuma", "fixture", True, True, "delivered")
+        with ExitStack() as stack:
+            for name, response in (
+                ("send_category_heartbeat", result), ("send_named_heartbeat", result),
+                ("send_service_heartbeats", []), ("send_event_job_heartbeats", []),
+                ("_endpoint_alert_snapshot", ({}, [])), ("prompt_history_freshness", (True, "ok")),
+                ("_discord_exporter_service_health", (True, "ok")),
+                ("_run_isolated_scope", {"scope": "minute", "outcome": "ok", "duration_ms": 40}),
+            ):
+                stack.enter_context(patch.object(coordinator, name, return_value=response))
+            heartbeat = stack.enter_context(patch.object(delivery, "send_named_heartbeat", return_value=result))
+            stack.enter_context(exclusive_lock(self.cfg["monitor"]["lock_path"] + ".slow"))
+            self.store(NOW, minute())
+            stack.enter_context(patch.object(delivery.time, "time", return_value=NOW+2))
+            r = coordinator._collect_command(Namespace(scope="fast", json=True), self.cfg, self.db)
+            self.assertEqual([x["outcome"] for x in r["results"]], ["ok", "deferred", "deferred"])
+            heartbeat.assert_called_once()
+            self.assertTrue(heartbeat.call_args.kwargs["healthy"])
+            self.p["enabled"] = False
+            coordinator._collect_command(Namespace(scope="fast", json=True), self.cfg, self.db)
+            heartbeat.assert_called_once()
+
+    def test_unlimited_wifi_and_explicit_metered_profile(self):
+        for label, expected in (("no (guessed)", "no"), ("yes (guessed)", "yes"),
+                                ("yes", "yes"), ("unknown", "unknown")):
+            fixture = ("GENERAL.DEVICE:wlp0\nGENERAL.TYPE:wifi\nGENERAL.STATE:100 (connected)\n"
+                       f"GENERAL.CON-UUID:synthetic-profile\nGENERAL.METERED:{label}\n"
+                       "IP4.GATEWAY:192.0.2.1\n")
+            replies = [CommandResult((), 0, v, "", 1) for v in
+                       (fixture, '[{"dev":"tun0"},{"dev":"wlp0","metric":600}]', "connected:full")]
+            with patch.object(periodic, "external", side_effect=replies):
+                snapshot, error = periodic._network_manager_snapshot(self.cfg)
+            self.assertIsNone(error)
+            self.assertEqual(snapshot["metered"], expected)
+            with patch.object(probes, "route", return_value="tun0"), patch.object(
+                    probes, "_express", return_value=("connected", "region1")):
+                a = probes.path(self.cfg, snapshot)
+                self.assertTrue(a["tunnel"])
+                self.assertNotIn("synthetic-profile", json.dumps(a))
+                self.assertNotEqual(probes.path(self.cfg, {**snapshot, "profile": "next"})["id"], a["id"])
+            with patch.object(probes, "route", return_value="tun0"), patch.object(
+                    probes, "_express", return_value=("connected", "region2")):
+                self.assertNotEqual(probes.path(self.cfg, snapshot)["id"], a["id"])
+
+    def test_http_timeout_rate_limit_missing_and_partial(self):
+        for status in ("http_429", "http_403"):
+            with Database(":memory:") as db, patch.object(budget, "traffic", return_value={}), patch.object(
+                    budget, "counters", return_value=(2, 1)), patch.object(budget, "measure", return_value={
+                        "status": status, "download_bytes": 0, "upload_bytes": 0}) as send:
+                self.assertEqual(budget.scheduled(self.cfg, db, detail(), NOW)["status"], status)
+                self.assertEqual(budget.scheduled(self.cfg, db, detail(), NOW+3600)["status"], "backoff")
+                send.assert_called_once()
+        with patch.object(transfer, "server_address", return_value="192.0.2.1"), patch.object(
+                transfer, "route", return_value="tun0"), patch.object(transfer, "tcp", return_value=(10, "ok")), \
+                patch.object(transfer, "Connection") as factory:
+            connection = factory.return_value
+            connection.bytes = {"download": 24576, "upload": 0}
+            connection.request_body.side_effect = TimeoutError
+            result = transfer.measure(self.cfg, IDENTITY, self.p["primary"], 16)
+            self.assertEqual((result["status"], result["download_bytes"]), ("timeout", 24576))
+            self.assertNotIn("download", result)
+
+    def test_download_size_redirect_and_response_encoding_guards(self):
+        for status, encoding, chunk, reason in ((301, "identity", b"", "http_301"),
+                                               (200, "gzip", b"", "encoded"),
+                                               (200, "identity", b"tiny", "incomplete")):
+            conn = transfer.Connection(self.p["primary"], "192.0.2.1", float("inf"))
+            conn.sock = MagicMock()
+            conn.sock.fileno.return_value = -1
+            reply = MagicMock(status=status)
+            reply.__enter__.return_value = reply
+            reply.getheader.side_effect = lambda field, default: {
+                "Content-Encoding": encoding, "Content-Type": "application/octet-stream"}[field]
+            reply.read1.side_effect = [chunk, b""]
+            with patch.object(conn, "getresponse", return_value=reply):
+                with self.assertRaisesRegex(transfer.TestStopped, reason):
+                    conn.request_body("download", MIB, b"")
+            self.assertEqual(conn.bytes["download"], len(chunk))
+            conn.close()
+
+    def test_hourly_band_and_recurrence_require_distinct_days(self):
+        samples = [speed(NOW-i*DAY+j*3600, down=80 if j < 2 else 35)
+                   for i in range(3) for j in (0, 1, 4, 5)]
+        self.assertFalse(report._bands(samples[:8], timezone.utc))
+        self.assertEqual([r["median"] for r in report._bands(samples, timezone.utc)], [80, 35])
+        for i in range(3):
+            start = NOW-(3-i)*DAY
+            for j in range(5):
+                self.store(start+60*j, minute(ms=100))
+            for j in (5, 6):
+                self.store(start+60*j, minute())
+        result = report.report(self.db.path, self.cfg, "7d", now=NOW)
+        self.assertEqual(result["recurring"][0]["days"], 3)
+        self.assertIn("Ricorrenza", report.text(result))
+        self.assertIn("Latenza TCP", report.text(result, incidents_only=True))
+
+    def test_empty_db_and_freshness_after_no_sample(self):
+        self.assertIn("Nessun campione", report.text(report.report(self.db.path, self.cfg, now=NOW)))
+        self.store(NOW, minute())
+        self.assertFalse(collect._due(self.db, "minute", NOW+5, 60))
+        self.assertTrue(collect._due(self.db, "minute", NOW+65, 60))
+        state = self.state()
+        state["minute_at"] = NOW+1000
+        self.assertIn("dettagli", delivery.health(state, self.p, NOW+1001)[1])
+        state.update(detail_at=NOW+8000, minute_at=NOW+8000)
+        self.assertIn("velocità", delivery.health(state, self.p, NOW+8001)[1])

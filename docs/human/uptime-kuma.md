@@ -1,5 +1,15 @@
 # Integrazione Uptime Kuma
 
+## Qualità Internet del ThinkPad
+
+Il produttore opzionale usa soltanto la chiave `internet_quality` nel TOML
+Bitwarden di FSM. Il monitor Push ha stato normale, intervallo 240 s,
+due tentativi a 90 s e nessun canale Telegram collegato direttamente.
+La procedura per Kuma 3, la distinzione tra dato mancante e degrado
+e la verifica dei marker sono nella [guida operativa](internet-quality.md#uptime-kuma).
+Il comando storico di configurazione globale non va usato per aggiornare
+questa singola destinazione.
+
 Restano presenti cinque Push Monitor aggregati per il quadro generale:
 
 | ID | Monitor | Heartbeat | Copertura |

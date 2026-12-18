@@ -267,7 +267,8 @@ validation_hooks:
   cwd: .
   safe: true
 change_verification:
-- paths: ["docs/ai/OPERATIONS.md", "docs/ai/PROJECT.md", "docs/ai/SCHEMA.md"]
+- paths: ["docs/ai/OPERATIONS.md", "docs/ai/PROJECT.md", "docs/ai/SCHEMA.md", "README.md",
+          "docs/human/internet-quality.md", "docs/human/uptime-kuma.md"]
   commands: [lint]
 - paths:
   - src/*

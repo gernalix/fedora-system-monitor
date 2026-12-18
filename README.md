@@ -15,6 +15,11 @@ Lo scanner dei [consumi delle unità systemd](docs/human/unit-resources.md) gira
   [componente Fedora Diagnostics](components/fedora-diagnostics/README.md).
   Il componente non è avviato o installato dal monitor.
 
+La [qualità Internet](docs/human/internet-quality.md) si consulta con
+`fedora-system-monitor internet --period 24h`. Il modulo opzionale usa
+i cicli esistenti, un solo monitor Kuma dedicato e lo stesso SQLite.
+Distingue traffico, bitrate Wi-Fi e velocità misurata.
+
 ## Uso rapido
 
 ```bash
