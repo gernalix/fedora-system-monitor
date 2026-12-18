@@ -208,12 +208,14 @@ def disks_report(path: str | Path) -> dict[str, Any]:
 
 def network_report(path: str | Path) -> dict[str, Any]:
     with _connection(path) as connection:
+        from ..internet.report import current
+        quality = current(connection)
         metrics = _latest_metrics(connection, "category='network'")
         events = _rows(
             connection,
             "SELECT timestamp_utc,name,severity,device_id,details_json FROM events WHERE category='network' ORDER BY id DESC LIMIT 30",
         )
-    return {"current": metrics, "recent_events": events}
+    return {"current": metrics, "recent_events": events, **({"internet_quality": quality} if quality else {})}
 
 
 def software_report(path: str | Path) -> dict[str, Any]:
@@ -379,7 +381,10 @@ def dashboard_report(path: str | Path) -> dict[str, Any]:
         "ram": {"memory.used_percent", "ram_available_bytes", "swap.used_percent"},
         "temperatures": {"temperature.cpu_c", "temperature.nvme_c", "temperature", "sensor.alarm", "fan.rpm"},
         "filesystems": {"filesystem.free_percent", "filesystem.read_only"},
-        "network": {"network.internet_reachable", "network.gateway_reachable", "wifi.connected", "interface_download_bytes_per_second", "interface_upload_bytes_per_second"},
+        "network": {"network.internet_reachable", "network.gateway_reachable", "wifi.connected",
+                    "interface_download_bytes_per_second", "interface_upload_bytes_per_second",
+                    "internet.loss_pct", "internet.download_mbps", "internet.upload_mbps",
+                    "internet.jitter_ms", "internet.dns_ms", "wifi_rx_bitrate_mbps", "wifi_bitrate_mbps"},
         "services": {"service.active", "failed_service_count", "service.restart_count_window"},
     }
     return {

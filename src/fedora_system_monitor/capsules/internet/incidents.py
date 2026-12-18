@@ -34,23 +34,27 @@ def advance(conditions, check, now, policy):
     kind = check["kind"]
     item = conditions.get(kind, {})
     step = _cadence(kind, policy)
+    if item.get("last", -1) >= now:
+        return False
     gap = now - item.get("last", now)
-    if gap < 0 or gap > step * 1.65 + 30:
+    if gap > step * 1.65 + (10 if step <= 60 else 30):
         if item.get("active"):
-            item.update(bad=0, clear=0)
+            item.update(bad=0, clear=0, confirming_since=now)
         else:
             item = {}
     if check["state"] == "bad":
         item.setdefault("since", now)
+        item.setdefault("confirming_since", now)
         item.update(bad=item.get("bad", 0) + 1, clear=0, last=now, evidence=check)
         required = policy["confirm_samples"]
         if kind in ("outage", "latency", "partial"):
             required = max(required, 3)
-        if item["bad"] >= required and (kind != "outage" or now - item["since"] >= 175):
+        if item["bad"] >= required and (kind != "outage" or now - item["confirming_since"] >= 175):
             item["active"] = True
         conditions[kind] = item
         return item["bad"] == 1
     if item.get("active"):
+        item.pop("confirming_since", None)
         item.update(last=now, bad=0, clear=item.get("clear", 0) + 1 if check["state"] == "clear" else 0)
         if item["clear"] >= policy["recovery_samples"]:
             del conditions[kind]
@@ -91,11 +95,12 @@ def _close(db, state, now, checks, *, changed=False):
         return
     duration = int(now - episode["since"])
     recovery = next((e for e in checks if e["kind"] == episode["evidence"]["kind"]), None)
+    recovery = recovery or episode.get("last_clear")
     message = ("Cambio percorso, recupero non dimostrato" if changed else
-               _text(episode, duration, recovery or {"value": 0, "unit": "condizioni attive"}))
+               _text(episode, duration, recovery) if recovery else "Condizioni rientrate, osservazioni salvate")
     db.recover_alert(KEY, details={"duration_seconds": duration, "path_changed": changed,
                                    "end_observations": checks}, recovered_at=utc(now), message=message)
-    if episode.get("notified") and not changed:
+    if episode.get("notified") and not changed and recovery:
         _enqueue(state, episode, message, now, recovered=True)
     state["last_closed"] = {"at": now, "duration_seconds": duration, "reason": message}
 
@@ -125,13 +130,23 @@ def _reconcile(db, state, policy, checks, now, learned):
         if "episode" in state:
             _close(db, state, now, checks)
         return
-    evidence = _evidence(state, active, policy, now)
     previous = state.get("episode", {})
+    # A minute tick cannot confirm, repeat or clear an older hourly observation.
+    fresh = {check["kind"] for check in checks}
+    previous_kinds = {check["kind"] for check in previous.get("conditions", ())}
+    current_kinds = {item["evidence"]["kind"] for item in active}
+    if previous and not (fresh & (previous_kinds | current_kinds)):
+        return
+    evidence = _evidence(state, active, policy, now)
     evidence["since"] = previous.get("since", evidence["since"])
     evidence["duration_seconds"] = int(now - evidence["since"])
     message = _text(evidence, evidence["duration_seconds"])
     # Preserve the initial evidence even as the leading symptom changes.
     evidence["initial"] = previous.get("initial", evidence["evidence"])
+    evidence["diagnostic"] = previous.get("diagnostic") or next(
+        (item.get("diagnostic") for item in active if item.get("diagnostic")), None)
+    if clear := next((c for c in checks if c["state"] == "clear" and c["kind"] in previous_kinds), None):
+        evidence["last_clear"] = clear
     alert_id, _ = db.open_alert_transition(
         KEY, category=NAMESPACE, name="internet.quality", source=SOURCE,
         severity=evidence["severity"], value=evidence["evidence"]["value"],
@@ -141,20 +156,35 @@ def _reconcile(db, state, policy, checks, now, learned):
                                   "handled": previous.get("handled", False)}
     if not previous:
         state.pop("notice", None)
-    if (policy["telegram"] and learned and not episode["handled"] and not state.get("notice")
-            and now >= state.get("cooldown", 0) and evidence["duration_seconds"] >= 300):
-        _enqueue(state, episode, message, now)
+    leading = episode["evidence"]["kind"]
+    if (policy["telegram"] and learned and not episode["handled"]
+            and now >= state.get("cooldown", 0) and evidence["duration_seconds"] >= 270
+            and any(c["kind"] == leading and c["state"] == "bad" for c in checks)):
+        if not state.get("notice"):
+            _enqueue(state, episode, message, now)
+        else:
+            state["notice"].update(message=message, severity=episode["severity"])
+    elif leading in fresh:
+        # Never deliver a stale start notification while the episode is clearing.
+        state.pop("notice", None)
 
 
 def _diagnostic(db, state, policy, check, now):
-    if now < state.get("next_check", 0):
+    kind = check["kind"]
+    item = state["conditions"][kind]
+    if item.get("diagnostic") or now < state.get("next_check", 0):
         return
-    if check["kind"] in ("partial", "latency") and not state["conditions"][check["kind"]].get("active"):
+    if kind not in ("download", "upload", "server") and not item.get("active"):
         return
-    due = now + policy["diagnostic_seconds"]
+    # One independent test per episode. Allow jitter between adjacent 5-minute ticks.
+    if state.get("episode", {}).get("diagnostic"):
+        return
+    due = now + policy["diagnostic_seconds"] - 30
     request = {"due": due, "until": due + 1200, "id": int(now), "kind": check["kind"],
                "path": state["path"]}
     db.set_state("diagnostic", request, namespace=NAMESPACE)
+    for condition in state["conditions"].values():
+        condition["diagnostic"] = request["id"]
     state["next_check"] = now + max(1800, policy["diagnostic_seconds"] + 1200)
 
 
@@ -182,6 +212,7 @@ def _process(db, config, samples, now):
     if identity.get("identified") and state.get("path") not in (None, identity["id"]):
         _close(db, state, now, [], changed=True)
         state = {"cooldown": state.get("cooldown", 0)}
+        db.set_state("diagnostic", {}, namespace=NAMESPACE)
     state.setdefault("path", identity["id"])
     state.setdefault("start", now)
     state.setdefault("conditions", {})
@@ -206,7 +237,7 @@ def _process(db, config, samples, now):
         return
     ref = history.baseline(db, now, {"id": state["path"]}, policy)
     ref = _anchored(ref, state, policy)
-    learned = state["learned"] = ref["tcp_ms"]["ready"]
+    learned = state["learned"] = bool(ref["tcp_ms"]["ready"] and identity.get("identified"))
     state["baseline_samples"] = ref["tcp_ms"]["n"]
     checks = []
     if minute:
@@ -217,7 +248,8 @@ def _process(db, config, samples, now):
     for check in checks:
         first = advance(state["conditions"], check, now, policy)
         if check["state"] == "bad" and (first or state["conditions"][check["kind"]].get("active")):
-            _diagnostic(db, state, policy, check, now)
+            sampled_at = (speed or {}).get("at", now) if check["kind"] in ("server", "download", "upload") else now
+            _diagnostic(db, state, policy, check, sampled_at)
     _reconcile(db, state, policy, checks, now, learned)
     db.set_state("decision", state, namespace=NAMESPACE)
 
@@ -231,4 +263,6 @@ def process(db, config, metrics, now=None):
         if MINUTE in samples:
             history.rollup(db, now)
         _process(db, config, samples, now)
-        db.set_state("last:" + ("minute" if MINUTE in samples else "detail"), now, namespace=NAMESPACE)
+        for name, key in ((MINUTE, "minute"), (DETAIL, "detail")):
+            if name in samples:
+                db.set_state("last:" + key, samples[name].get("at", now), namespace=NAMESPACE)

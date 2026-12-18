@@ -49,8 +49,16 @@ def short_checks(sample, ref, policy, timeline):
     if count > 0:
         output.append(observation("partial", tcp_count, "/3 TCP", {"median": 3, "ready": True},
                                   tcp_count < 2, tcp_count == 3, absolute=True))
-    if tcp_count >= 2:
-        output.append(relative("latency", sample["tcp_ms"], "ms", ref["tcp_ms"], policy))
+    if tcp_count >= 2 and sample["path"].get("identified"):
+        # With two answers the average can hide one fast, one very slow path.
+        # Require two affected peers before considering a shared delay.
+        peers = sorted(t["tcp_ms"] for t in sample["targets"].values() if t["tcp_ms"] is not None)
+        delay = relative("latency", sample["tcp_ms"], "ms", ref["tcp_ms"], policy)
+        if delay and delay["state"] == "bad":
+            second = relative("latency", peers[-2], "ms", ref["tcp_ms"], policy)
+            if second["state"] != "bad":
+                delay["state"] = "hold"
+        output.append(delay)
     # Count distinct bad runs rather than treating one continuous outage as flapping.
     episodes = sum(v == 0 and (not i or timeline[i-1][1]) for i, (_, v) in enumerate(timeline))
     if len(timeline) >= 6:
@@ -65,13 +73,18 @@ def detail_checks(detail, ref, policy):
     if detail["sufficient"] and loss is not None:
         trains = [t for t in detail["targets"].values() if t and t["sent"] >= 20]
         limit = policy["loss_percent"]
-        affected = sum(100 * (1 - t["received"] / t["sent"]) > limit + 1e-8 for t in trains)
         # One filtered destination doesn't mean a shared outage. If no host
         # responds at all but TCP is healthy, ICMP is not usable as loss evidence.
         if detail["responding"] >= 2:
-            output.append(observation("loss", loss, "%", ref["loss_pct"],
-                                      loss > limit and affected >= 2, loss <= limit * .6,
-                                      critical=loss >= 25 and affected >= 2, absolute=True))
+            # A single silent ICMP destination cannot inflate the percentage or severity.
+            responsive = [t for t in trains if t["received"]]
+            if len(responsive) >= 2:
+                affected = sum(100 * (t["sent"] - t["received"]) > limit * t["sent"] for t in responsive)
+                measured = round(100 * (1 - sum(t["received"] for t in responsive) /
+                                        sum(t["sent"] for t in responsive)), 3)
+                output.append(observation("loss", measured, "%", ref["loss_pct"],
+                                          measured > limit and affected >= 2, measured <= limit * .6,
+                                          critical=measured >= 25 and affected >= 2, absolute=True))
             output.append(relative("jitter", detail["jitter_ms"], "ms", ref["jitter_ms"], policy))
     dns = [test["ok"] for test in detail["dns"] if test["ok"] is not None]
     if len(dns) == 2 and detail.get("tcp_ms") is not None:
@@ -113,6 +126,8 @@ def infer(kinds, minute, detail, speed, alternate, policy):
     if "outage" in kinds and minute.get("wifi_connected") is False and not path.get("interface"):
         return ("Wi-Fi disconnesso e nessun collegamento fisico rilevato", "alta",
                 "Controlla l’associazione Wi-Fi e l’alimentazione del router.")
+    if gw and gw["received"] == 0 and minute["reachable"] >= 2:
+        local = False  # A gateway can forward packets while ignoring ICMP.
     if local and signal is not None and signal < -70:
         return ("Segnale Wi-Fi debole e gateway instabile", "alta",
                 "Avvicina il ThinkPad al router e ricontrolla il segnale.")
@@ -128,7 +143,7 @@ def infer(kinds, minute, detail, speed, alternate, policy):
     if detail.get("overloaded"):
         return ("Pressione su CPU o memoria del ThinkPad", "media",
                 "Controlla carico e processi locali prima di confrontare le velocità.")
-    if "server" in kinds:
+    if kinds == {"server"}:
         if alternate.get("status") == "ok":
             return ("Server primario o suo percorso specifico", "alta",
                     "Verifica il servizio di test primario e confronta il controllo alternativo.")

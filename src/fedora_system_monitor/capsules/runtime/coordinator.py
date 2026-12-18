@@ -124,6 +124,8 @@ def add_cli_subcommand(subparsers):
     add_systemd_cli_subcommand(subparsers)
     from ..resource_rescue import add_parser as add_rescue_parser
     add_rescue_parser(subparsers)
+    from ..internet.report import add_parser as add_internet_parser
+    add_internet_parser(subparsers)
 
 
 def _default_config_path() -> Path:
@@ -1658,6 +1660,12 @@ def _report_command(args: argparse.Namespace, config: dict[str, Any], db: Databa
         return metrics_report(path, name=args.name, limit=args.limit)
     if args.command == "disks":
         return disks_report(path)
+    if args.command == "internet":
+        from ..internet.report import report, text
+        result = report(path, config, args.period, args.limit)
+        if args.json:
+            return result["incidents"] if args.incidents else result
+        return text(result, args.incidents)
     if args.command == "network":
         return network_report(path)
     if args.command == "software":
@@ -1696,7 +1704,7 @@ def execute(args: argparse.Namespace) -> int:
         _print({"version": __version__}, args)
         return 0
     read_only_commands = {
-        "status", "health", "events", "metrics", "disks", "network", "software",
+        "status", "health", "events", "metrics", "disks", "network", "internet", "software",
         "services", "service-history", "dashboard", "timeline", "trends", "prometheus",
         "last-errors", "daily-summary", "export", "test", "context", "process-history", "resource-rescue",
     }

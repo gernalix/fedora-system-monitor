@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from ..internet import settings as internet_settings
-
 from collections.abc import Mapping
 from datetime import datetime, timezone
 import json
@@ -15,6 +13,7 @@ import socket
 import time
 from typing import Any
 
+from ..internet import settings as internet_settings
 from .common import (
     command_problem,
     config_value,
@@ -898,7 +897,7 @@ def _network_transition_events(
 ) -> list[dict[str, Any]]:
     cadence = CADENCE_SECONDS[scope]
     previous = state_get(db, "network.snapshot", None)
-    state_set(db, "network.snapshot", dict(snapshot))
+    state_set(db, "network.snapshot", {k: v for k, v in snapshot.items() if k != "profile"})
     if not isinstance(previous, Mapping):
         return []
     events: list[dict[str, Any]] = []

@@ -84,15 +84,19 @@ def month(now):
     return datetime.fromtimestamp(now, timezone.utc).strftime("%Y-%m")
 
 
+def probe_volume(policy, duration):
+    count = math.ceil(policy["ping_count"] * policy["minute_seconds"] / policy["detail_seconds"])
+    return math.ceil(duration * ((2400 + count * 880) / policy["minute_seconds"] +
+                                 4000 / policy["detail_seconds"]))
+
+
 def plan(policy, ledger, now, diagnostic):
     """Leave room for small probes/overhead and independent confirmation."""
     instant = datetime.fromtimestamp(now, timezone.utc)
     days = calendar.monthrange(instant.year, instant.month)[1]
     duration = 86400 * days
     budget = int(policy["monthly_gb"] * 1e9)
-    count = math.ceil(policy["ping_count"] * policy["minute_seconds"] / policy["detail_seconds"])
-    probes = int(duration * ((2400 + count * 880) / policy["minute_seconds"] +
-                             4000 / policy["detail_seconds"]))
+    probes = probe_volume(policy, duration)
     remaining = max(0, budget - probes - ledger.get("charged", 0))
     left = duration - ((instant.day - 1) * 86400 + instant.hour * 3600 +
                        instant.minute * 60 + instant.second)
@@ -125,7 +129,7 @@ def _run(config, db, detail, now):
                       and request["path"] == identity["id"]
                       and request["id"] != ledger.get("last_diagnostic"))
     slot = int(now // policy["speed_seconds"])
-    if not diagnostic and (ledger.get("slot") == slot or now < ledger.get("retry_at", 0)):
+    if not diagnostic and (ledger.get("slot") == slot or now < ledger.get("next_regular", 0)):
         return None
     if now < ledger.get("not_before", 0):
         return None
@@ -140,6 +144,8 @@ def _run(config, db, detail, now):
         return {**context, "status": "metered_or_unknown"}
     if not identity["identified"] or identity["link"] not in ("wifi", "ethernet"):
         return {**context, "status": "unknown_path"}
+    if detail.get("responding") == 0 and detail.get("tcp_ms") is None:
+        return {**context, "status": "no_connectivity"}
     if detail.get("overloaded"):
         return {**context, "status": "host_busy"}
     limit = plan(policy, ledger, now, diagnostic)
@@ -155,7 +161,7 @@ def _run(config, db, detail, now):
         return {**context, "status": "busy"}
     # A previous completed test can itself account for much of the five-minute
     # average. The short independent check above is always required.
-    if busy(policy, detail.get("rates", {}).get(interface, {})) and not diagnostic:
+    if busy(policy, detail.get("rates", {}).get(interface, {})):
         return {**context, "status": "busy_interval"}
     before = counters(interface)
     reserved = charge(limit * MIB, None)
@@ -167,8 +173,12 @@ def _run(config, db, detail, now):
         ledger["last_diagnostic"] = request["id"]
     else:
         ledger["slot"] = slot
+        # A deferred slot must not be followed by another heavy test minutes later.
+        ledger["next_regular"] = now + policy["speed_seconds"] * .75
     # A killed worker cannot spend the same allowance again after restart.
     _save(db, ledger_key, ledger)
+    if diagnostic:
+        _save(db, "diagnostic", {})
     measured = measure(config, identity, server, limit)
     delta = deltas(before, counters(interface))
     observed = sum(delta) if delta is not None else None
@@ -183,7 +193,7 @@ def _run(config, db, detail, now):
     ledger["unsettled"] -= reserved
     ledger["payload"] = ledger.get("payload", 0) + payload
     ledger["underlay"] = ledger.get("underlay", 0) + (observed or 0)
-    if measured["status"] in ("http_403", "http_429"):
+    if measured["status"] in ("http_401", "http_403", "http_429"):
         ledger.setdefault("backoff", {})[server] = now + 86400
     _save(db, ledger_key, ledger)
     return {**context, **measured, "payload": payload, "underlay": observed,

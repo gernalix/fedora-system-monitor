@@ -35,12 +35,13 @@ def essential(result, config, db, snapshot):
     if not _due(db, "minute", now, policy["minute_seconds"]):
         return
     sample = probes.minute(config, snapshot)
+    sample["at"] = int(now)
     ok = sample["reachable"] > 0
     result.metrics.extend([
         metric(60, "network.internet_reachable", int(ok), "boolean",
                {"responding": sample["reachable"]}, outcome="ok" if ok else "error",
                error_message=None if ok else "no responding Internet destination"),
-        metric(60, MINUTE, sample["tcp_ms"], "ms", sample),
+        {**metric(60, MINUTE, sample["tcp_ms"], "ms", sample), "timestamp_utc": utc(now)},
     ])
     gw = sample["gateway"]
     if gw:
@@ -76,16 +77,17 @@ def extended(result, config, db, snapshot):
     recent = db.query(
         "SELECT details_json FROM periodic_metrics WHERE category='network' AND name=? AND source=? "
         "AND timestamp_utc>=? ORDER BY timestamp_utc DESC LIMIT ?",
-        (MINUTE, SOURCE, utc(now - policy["detail_seconds"]),
+        (MINUTE, SOURCE, utc(now - policy["detail_seconds"] - 30),
          (policy["detail_seconds"] + policy["minute_seconds"] - 1) // policy["minute_seconds"]))
     detail = probes.detail(config, snapshot, rates, [json.loads(row["details_json"]) for row in recent])
+    detail["at"] = int(now)
     load = detail["host"] = _load(db, now)
     detail["overloaded"] = load.get("cpu_total_used_percent", 0) >= 92 or load.get("memory.pressure_level", 0) >= 1
     interface = detail["path"]["interface"]
     if budget.busy(policy, rates.get(interface, {})):
         detail["sources"] = budget.busy_sources(config)
     result.metrics.extend([
-        metric(300, DETAIL, detail["loss_pct"], "%", detail),
+        {**metric(300, DETAIL, detail["loss_pct"], "%", detail), "timestamp_utc": utc(now)},
         metric(300, "internet.jitter_ms", detail["jitter_ms"], "ms"),
         metric(300, "internet.dns_ms", detail["dns_ms"], "ms"),
     ])

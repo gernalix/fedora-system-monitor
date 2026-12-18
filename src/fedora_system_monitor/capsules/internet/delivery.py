@@ -19,12 +19,16 @@ def health(state, policy, now, failed=False):
         return False, f"{marker} Collector di velocità in ritardo. Capacità sconosciuta."
     if episode := state.get("episode"):
         check = episode["evidence"]
-        text = f"{marker} Degrado {check['kind']} {check['value']:g} {check['unit']} da {episode['duration_seconds']//60} min. "
+        duration = max(0, int(now - episode["since"]) // 60)
+        if check["kind"] == "server":
+            return False, f"{marker} Test di capacità indisponibile da {duration} min. {episode['cause']}."
+        text = f"{marker} Degrado {check['kind']} {check['value']:g} {check['unit']} da {duration} min. "
         return False, text + episode["cause"]
     minute = state["minute"]
     learning = "riferimento pronto" if state.get("learned") else "apprendimento"
     status = "verifica in corso" if state.get("conditions") else "nessun degrado confermato"
-    return True, (f"{marker} {minute['reachable']}/3, TCP {minute['tcp_ms']} ms, {learning}, {status}. "
+    latency = f"{minute['tcp_ms']:g} ms" if minute["tcp_ms"] is not None else "n.d."
+    return True, (f"{marker} {minute['reachable']}/3, TCP {latency}, {learning}, {status}. "
                   f"Test {state.get('attempt', {}).get('status', 'in attesa')}.")
 
 

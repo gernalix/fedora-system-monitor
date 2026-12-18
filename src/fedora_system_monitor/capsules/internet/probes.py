@@ -197,7 +197,7 @@ def detail(config, snapshot, rates, recent):
         wifi = pool.submit(radio, config, snapshot.get("device"))
         answers = [future.result() for future in dns]
     current = [sample for sample in recent if sample["path"]["id"] == identity.result()["id"]]
-    results = {name: combine(s["targets"][name]["icmp"] for s in current) for name in TARGETS}
+    results = {name: combine(s["targets"][name].get("icmp") for s in current) for name in TARGETS}
     gateway = combine(s["gateway"] for s in current)
     return {"path": identity.result(), "gateway": gateway, "targets": results,
             **loss_summary(results, max(20, math.ceil(.8 * count))), "dns": answers,
