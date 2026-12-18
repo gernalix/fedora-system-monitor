@@ -24,6 +24,7 @@ MAP.execution_archive_docs=docs/human/execution-archive.md
 ARCH.execution_archive=Private user manifests and Zstandard originals; rebuildable SQLite WAL/FTS5; safe fixed diagnostics; explicit full visible PTY and optional ECHO-on application input; supported RDC defaultShell and Codex PreToolUse adapters with one deduplicated process event, separated stdout/stderr plus ordered replay; opportunistic exact-unit journald cursors and filtered Podman lifecycle metadata; opt-in fail-open Git/IDE/launcher lifecycle wrappers; explicit noninteractive SSH/ADB adapters with closed stdin, filtered command metadata, separated streams and receive timing; one-run GitHub Actions API ingest with bounded log-only coverage and no invented replay; no second watcher/timer/agent/audit/eBPF rule; conservative source/non-echo/runner-secret guards; no chat/transcript/browser imports; raw argv/env/credentials/device serials not persisted; arbitrary authorized output has residual secret risk
 MAP.capsules=src/fedora_system_monitor/capsules
 MAP.config=config/fedora-system-monitor.toml
+MAP.config_source=Without an explicit --config or installed system configuration, the source CLI reads config/fedora-system-monitor.toml from the repository root. Tests must work without /etc/fedora-system-monitor.
 MAP.units=systemd
 MAP.hooks=hooks
 MAP.udev=udev/90-fedora-system-monitor.rules

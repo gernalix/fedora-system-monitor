@@ -99,6 +99,9 @@ from fedora_system_monitor.capsules.systemd_history import (
 
 LOGGER = logging.getLogger("fedora-system-monitor")
 SOURCE_ROOT = Path(__file__).resolve().parents[3]
+if SOURCE_ROOT.name == "src":
+    # In a checkout, config/ and systemd/ are siblings of src/.
+    SOURCE_ROOT = SOURCE_ROOT.parent
 SYSTEM_CONFIG = Path("/etc/fedora-system-monitor/config.toml")
 PROJECT_CONFIG = SOURCE_ROOT / "config/fedora-system-monitor.toml"
 MEGAVAULT_CLI = Path("/home/daniele/MegaVault/megavault.py")

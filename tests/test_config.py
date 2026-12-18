@@ -2,6 +2,7 @@ from copy import deepcopy
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 from fedora_system_monitor.capsules.config import (
     ConfigError,
@@ -13,6 +14,21 @@ from fedora_system_monitor.capsules.config import (
 
 
 class ConfigTests(unittest.TestCase):
+    def test_cli_defaults_without_installed_configuration(self) -> None:
+        from fedora_system_monitor import app
+        from fedora_system_monitor.capsules.runtime import coordinator
+
+        root = Path(__file__).resolve().parents[1]
+        with TemporaryDirectory() as directory:
+            installed = Path(directory) / "config.toml"
+            for module in (app, coordinator):
+                with self.subTest(module=module.__name__), patch.object(module, "SYSTEM_CONFIG", installed):
+                    self.assertEqual(module._default_config_path(), root / "config/fedora-system-monitor.toml")
+                    self.assertEqual(validate_config(load_config(module._default_config_path())), [])
+                    installed.touch()
+                    self.assertEqual(module._default_config_path(), installed)
+                    installed.unlink()
+
     def test_defaults_are_valid_and_independent(self) -> None:
         first = load_config(None)
         second = load_config(None)
