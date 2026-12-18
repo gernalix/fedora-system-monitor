@@ -129,6 +129,8 @@ def add_cli_subcommand(subparsers):
     add_rescue_parser(subparsers)
     from ..internet.report import add_parser as add_internet_parser
     add_internet_parser(subparsers)
+    calendar = subparsers.add_parser("timer-calendar", help="seven days of system and user timers")
+    calendar.add_argument("--open", action="store_true", help="open the local calendar in the desktop browser")
 
 
 def _default_config_path() -> Path:
@@ -1706,6 +1708,10 @@ def execute(args: argparse.Namespace) -> int:
     :mod:`fedora_system_monitor.app`; this capsule owns every runtime side
     effect and coordination decision.
     """
+    if args.command == "timer-calendar":
+        # A local calendar needs neither the production DB nor the configured providers.
+        from ..timer_calendar import execute as timer_calendar
+        return timer_calendar(as_json=args.json, launch=args.open)
     if args.command == "version":
         _print({"version": __version__}, args)
         return 0

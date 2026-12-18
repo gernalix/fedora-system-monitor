@@ -14,6 +14,7 @@ from contextlib import redirect_stdout
 
 from fedora_system_monitor import app
 from fedora_system_monitor.capsules import timer_calendar as calendar
+from fedora_system_monitor.capsules.runtime import coordinator
 from fedora_system_monitor.capsules.timer_calendar import forecast, history, host, web
 
 
@@ -240,9 +241,9 @@ class LocalReportTests(unittest.TestCase):
             self.assertEqual(entry.read_text(), "changed")
             self.assertTrue((home / ".local/bin/fsm-timer-calendar").is_symlink())
 
-    @patch.object(app, "execute", side_effect=AssertionError("collector or DB access"))
+    @patch.object(coordinator, "_load_runtime", side_effect=AssertionError("collector or DB access"))
     @patch.object(calendar, "snapshot", return_value={"now": NOW})
-    def test_json_bypasses_production(self, snapshot, execute):
+    def test_json_bypasses_production(self, snapshot, load_runtime):
         with redirect_stdout(io.StringIO()) as out:
             self.assertEqual(app.main(["timer-calendar","--json"]),0)
         self.assertEqual(json.loads(out.getvalue()), {"now": NOW})
