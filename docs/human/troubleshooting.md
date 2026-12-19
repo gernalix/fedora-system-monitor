@@ -5,8 +5,6 @@
 ```bash
 fedora-system-monitor status
 fedora-system-monitor health
-sudo fedora-system-monitor db-check
-sudo fedora-system-monitor test --system
 systemctl list-timers 'fedora-system-monitor-*' --all
 systemctl status fedora-system-monitor-events.service
 journalctl -u fedora-system-monitor-events.service --since today
@@ -16,8 +14,7 @@ journalctl -u fedora-system-monitor-events.service --since today
 
 ```bash
 fedora-system-monitor last-errors
-sudo fedora-system-monitor collect five_minute --json
-journalctl -u 'fedora-system-monitor-collect@five_minute.service' -n 100
+systemctl show fedora-system-monitor-collect@fast.service -p Result -p ExecMainStatus
 ```
 
 Un singolo comando mancante o in timeout non blocca gli altri collector. L’esito
@@ -25,10 +22,11 @@ può essere `partial`; il dettaglio resta in `collector_runs` ed `events`.
 
 ## Database
 
-```bash
-sudo fedora-system-monitor db-check
-ls -lh /var/lib/fedora-system-monitor/backups
-```
+Per la diagnosi in sola lettura consulta l'esito della manutenzione
+giornaliera in `collector_runs`. La verifica della copia e quella del
+database attivo hanno esiti distinti. Il comando `db-check` registra la
+configurazione nel database che apre. Per una prova usa soltanto una
+[copia isolata](../ai/OPERATIONS.md#safe-runtime-verification).
 
 Non copiare a caldo il file SQLite con `cp`: usare i backup online creati dal
 collector giornaliero. La CLI utente usa snapshot immutabili brevi; durante una
@@ -54,14 +52,10 @@ successivo.
 
 ## Kuma
 
-```bash
-sudo fedora-system-monitor config-check
-journalctl -u 'fedora-system-monitor-collect@*.service' --since today
-```
-
-La CLI eseguita senza root non può leggere il file `0600` e indica quindi lo
-stato come protetto; è una proprietà di sicurezza, non un errore di runtime. Non
-inserire mai URL push nei comandi di diagnostica o nei log.
+Per gli accessi a Kuma e Telegram segui [1Password in MegaVault][accessi].
+Per verificare gli invii usa gli esiti delle raccolte già concluse e l'ora
+dell'ultimo segnale ricevuto. Distingui i controlli in pausa da quelli
+attivi. Mantieni privati gli indirizzi di invio.
 
 Un monitor rosso con `delivered: true` non è un timeout: controllare prima
 `fedora-system-monitor health`. Il push rappresenta gli alert attivi reali. Gli
@@ -81,22 +75,25 @@ Lo stato cumulativo è nel database esistente
 namespace `notification`. Non cancellare le chiavi `filesystem-free:*`: farlo
 reinizializza silenziosamente le baseline.
 
-Per verificare il flusso senza inviare notifiche:
+Per gli accessi segui [1Password in MegaVault][accessi]. Il monitor usa
+il modulo condiviso `telegram_notify`. Non ricreare il precedente file
+predefinito. Conserva le eventuali sorgenti configurate esplicitamente.
 
-```bash
-sudo fedora-system-monitor collect five_minute
-sudo fedora-system-monitor db-check
-journalctl -u fedora-system-monitor-collect@five_minute.service -n 100
-```
+1. Per una verifica senza invii, consulta in sola lettura le ultime
+   righe `five_minute` di `collector_runs`, ordinate per `started_at_utc`.
+   Il ciclo `fast` esegue anche questi controlli. Avviare `collect` a mano
+   può aggiornare i dati e inviare avvisi.
+2. Controlla solo `telegram_free_space` in `details_json`. Un elenco vuoto
+   non prova una consegna. Per ogni tentativo distingui `sent` (inviato),
+   `grouped` (raggruppato), `suppressed` (omesso secondo le regole) ed
+   errore. L'esito generale della raccolta può essere positivo anche se
+   l'invio è fallito.
+3. In caso di errore il riferimento precedente rimane valido. Controlla
+   il giro successivo. Se manca l'identità del filesystem, non attribuire
+   il nuovo esito al singolo disco. Un filesystem smontato conserva il
+   suo riferimento.
 
-Un filesystem smontato non produce errori né reset. Se il delta supera 1 GiB ma
-Telegram non è raggiungibile, la baseline notificata resta invariata e il
-collector riprova al controllo successivo. Verificare soltanto esistenza e
-permessi `0600` di
-`/home/daniele/.config/codex/secrets/telegram.env`; non stamparne,
-copiarne o rigenerarne il contenuto. Verificare inoltre che
-`python3 -c 'import telegram_notify'` riesca: l’invio deve sempre passare dal
-helper condiviso `telegram_notify.py`, mai da un trasporto duplicato.
+[accessi]: https://github.com/gernalix/MegaVault/blob/master/ai/MEGAVAULT_PROTOCOL.md#ingresso-operativo-per-ogni-login
 
 ## Dashboard e Prometheus
 
