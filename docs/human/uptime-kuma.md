@@ -159,6 +159,53 @@ Per runtime remoti, un probe nativo Kuma (ad esempio HTTP per Datasette) puo'
 essere il producer migliore; resta comunque registrato nello stesso inventario,
 con mapping al progetto e un'unica policy di naming/provisioning/readback.
 
+## Sospendere localmente gli invii a monitor già in pausa
+
+Fedora continua a controllare i servizi, registrare i dati e generare gli
+avvisi locali. La lista `kuma_paused_monitors` nella sezione
+`[notifications]` di `/etc/fedora-system-monitor/config.toml` esclude
+soltanto la richiesta HTTP per le destinazioni scelte. La lista predefinita
+è vuota. Gli aggiornamenti conservano la configurazione locale.
+
+Il 19 dicembre 2026 il responsabile di Oracle ha confermato nel database
+di Kuma la pausa dei quattro monitor sotto e la corrispondenza delle loro
+destinazioni. Prima di aggiungere o mantenere una voce dopo un cambio
+di destinazione, verificare di nuovo entrambe le condizioni. Un errore
+HTTP, anche ripetuto, non attiva alcuna esclusione.
+
+| Nome ammesso | ID verificato | Invio interessato |
+|---|---:|---|
+| `discord_exporter` | 47 | Categoria Discord e relativo servizio `user:discord-exporter-crawl.service` |
+| `espanso` | 52 | `user:espanso.service` |
+| `duplicate_photos_detector_watch` | 62 | `user:duplicate-photos-detector-watch.service` |
+| `prompt_history_chatgpt_freshness` | 74 | Freschezza dell’esportazione ChatGPT |
+
+Esempio per questo host, con le quattro pause confermate
+
+```toml
+kuma_paused_monitors = [
+  "discord_exporter", "espanso", "duplicate_photos_detector_watch",
+  "prompt_history_chatgpt_freshness",
+]
+```
+
+Il servizio Prompt History Sync (61) e GitHub Autosync (57) continuano a
+inviare i propri risultati. Anche le categorie aggregate restano operative.
+La selezione usa le chiavi esatte. Nomi sconosciuti o ripetuti rendono
+invalida la configurazione. Il campo `paused_locally` nello stato di
+integrazione mostra le scelte locali. Il resoconto dei giri ordinari riporta
+`paused locally` con `attempted=false` e `delivered=false` per ogni invio
+configurato escluso. Gli errori delle altre destinazioni restano visibili.
+
+Per ripristinare un invio rimuovere il nome dalla lista prima di riattivare
+il monitor remoto. Per ripristinarli tutti impostare `kuma_paused_monitors = []`.
+Prima di tornare a un programma precedente che ignora questa opzione,
+togliere la direttiva. Il raccoglitore rilegge il file a ogni esecuzione.
+Per processi già residenti concordare l'eventuale riavvio del solo servizio
+attivo con il responsabile di sistema. Verificare almeno due giri ordinari
+e il riscontro dei monitor attivi con il responsabile di Kuma. Conservare
+indirizzi e credenziali invariati ed evitare invii di prova.
+
 ## Gate di verifica end-to-end
 
 Per future migrazioni di endpoint, proxy, tunnel, DNS o TLS, una risposta HTTP

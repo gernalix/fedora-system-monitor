@@ -21,6 +21,16 @@ class ConfigError(ValueError):
     """Raised when a configuration file cannot be parsed or validated."""
 
 
+# Explicit local transport choices. The two Discord keys address one monitor.
+# Never infer pauses from HTTP responses, service names or endpoint values.
+KUMA_PAUSE_TARGETS = {
+    "discord_exporter": ("discord_exporter", "service_user_discord_exporter_crawl_service_61614d2602"),
+    "espanso": ("service_user_espanso_service_669d1cc800",),
+    "duplicate_photos_detector_watch": ("service_user_duplicate_photos_detector_watch_service_538880558b",),
+    "prompt_history_chatgpt_freshness": ("prompt_history_chatgpt_freshness",),
+}
+
+
 DEFAULT_CONFIG: dict[str, Any] = {
     "config_version": 1,
     "internet_quality": internet_settings.DEFAULTS,
@@ -195,6 +205,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "reminder_seconds": 21600,
         "timeout_seconds": 5,
         "inverted_categories": [],
+        "kuma_paused_monitors": [],
     },
 }
 
@@ -698,6 +709,11 @@ def validate_config(config: Mapping[str, Any] | object) -> list[str]:
     _require_positive(config, ("notifications", "timeout_seconds"), errors)
     _require_list(config, ("notifications", "inverted_categories"), errors)
     require_string_items(("notifications", "inverted_categories"))
+    paused = _value(config, ("notifications", "kuma_paused_monitors"))
+    if (not isinstance(paused, list)
+            or any(not isinstance(name, str) or name not in KUMA_PAUSE_TARGETS for name in paused)
+            or len(set(paused)) != len(paused)):
+        errors.append("notifications.kuma_paused_monitors must be an array of distinct supported monitor names")
     return errors
 
 

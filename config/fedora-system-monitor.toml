@@ -186,6 +186,8 @@ filesystem_free_change_gib = 1.0
 reminder_seconds = 21600
 timeout_seconds = 5
 inverted_categories = []
+# Local opt-in only after confirming the remote pause. See docs/human/uptime-kuma.md.
+kuma_paused_monitors = []
 
 # Every fast/minute wake; interval may be increased in multiples of 60 seconds.
 [process_history]

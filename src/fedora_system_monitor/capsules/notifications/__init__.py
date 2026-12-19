@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any, Iterable, Mapping
 
 from fedora_system_monitor.capsules.alerting import AlertSignal
-from fedora_system_monitor.capsules.config import redact_text
+from fedora_system_monitor.capsules.config import KUMA_PAUSE_TARGETS, redact_text
 
 
 @dataclass(frozen=True)
@@ -132,17 +132,34 @@ def _kuma_data(config: dict[str, Any]) -> dict[str, Any]:
     return tomllib.loads(path.read_text(encoding='utf-8'))
 
 
+def _local_pauses(config: dict[str, Any]) -> list[str]:
+    selected = config.get("notifications", {}).get("kuma_paused_monitors", [])
+    if not isinstance(selected, list):
+        return []
+    return [name for name in KUMA_PAUSE_TARGETS if name in selected]
+
+
+def _paused_result(config: dict[str, Any], key: str) -> NotificationResult | None:
+    """Keep local checks and configured keys intact. Only skip the HTTP request."""
+    if any(key in KUMA_PAUSE_TARGETS[name] for name in _local_pauses(config)):
+        return NotificationResult("uptime-kuma", key, False, False, "paused locally")
+    return None
+
+
 def integration_status(config: dict[str, Any]) -> dict[str, Any]:
     """Return configuration state without returning any endpoint value."""
+    paused = sorted(_local_pauses(config))
+    policy = {"paused_locally": paused} if paused else {}
     try:
         data = _kuma_data(config)
     except PermissionError:
         return {
+            **policy,
             "configured": None, "secure": None, "protected": True,
             "categories": [], "reason": "credentials are root-only; use sudo to verify integration",
         }
     except (OSError, ValueError):
-        return {"configured": False, "secure": False, "categories": [], "reason": "credentials unavailable"}
+        return {**policy, "configured": False, "secure": False, "categories": [], "reason": "credentials unavailable"}
     endpoints = data.get("push", {}) if isinstance(data, dict) else {}
     allow_http = bool(data.get("transport", {}).get("allow_insecure_http", False)) if isinstance(data, dict) else False
     configured = sorted(key for key, value in endpoints.items() if isinstance(value, str) and value.strip())
@@ -153,7 +170,7 @@ def integration_status(config: dict[str, Any]) -> dict[str, Any]:
         and all(urllib.parse.urlsplit(endpoints[key]).scheme in {"http", "https"} for key in configured)
     )
     reason = "ready" if configured and secure else "ready with explicitly allowed HTTP" if allowed else "push URLs not configured with an allowed transport"
-    return {"configured": bool(configured and allowed), "secure": secure, "categories": configured, "reason": reason}
+    return {**policy, "configured": bool(configured and allowed), "secure": secure, "categories": configured, "reason": reason}
 
 
 def _load_endpoints(config: dict[str, Any]) -> dict[str, str]:
@@ -382,6 +399,9 @@ def notify_signals(signals: Iterable[AlertSignal], config: dict[str, Any]) -> li
     for signal in signals:
         grouped.setdefault(endpoint_key(signal.category), []).append(signal)
     for category, group in grouped.items():
+        if category in endpoints and (paused := _paused_result(config, category)):
+            results.append(paused)
+            continue
         url = endpoints.get(category) or endpoints.get("heartbeat")
         if not url:
             results.append(NotificationResult("uptime-kuma", category, False, False, "not configured"))
@@ -425,6 +445,8 @@ def send_named_heartbeat(
     url = endpoints.get(endpoint)
     if not url:
         return NotificationResult("uptime-kuma", endpoint, False, False, "not configured")
+    if paused := _paused_result(config, endpoint):
+        return paused
     delivered, status = _push(
         url,
         up=healthy,
@@ -448,6 +470,8 @@ def send_category_heartbeat(
     url = endpoints.get(category)
     if not url:
         return NotificationResult("uptime-kuma", category, False, False, "not configured")
+    if paused := _paused_result(config, category):
+        return paused
     timeout = float(config.get("notifications", {}).get("timeout_seconds", 5))
     inverted = category in {
         str(item)

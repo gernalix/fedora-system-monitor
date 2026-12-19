@@ -71,6 +71,7 @@ OPS.add_expected_disk=Set storage.expected_devices to an inline array such as [{
 OPS.add_service=Add the exact unit to services.essential or services.secondary then run config-check and collect minute
 OPS.change_threshold=Edit the relevant thresholds table then run config-check and the matching collector
 OPS.kuma_secret=Never copy endpoint values into repository files, issue reports, or command lines
+OPS.kuma_paused=notifications.kuma_paused_monitors defaults to []. Only opt in after the Kuma owner confirms paused IDs and matching recipients. Recheck before remapping. Remove the local selection before remote reactivation. See docs/human/uptime-kuma.md. Preserve local evaluation, history, alerts, credentials and aggregate reports. A paused locally result is neither attempted nor delivered. Check ordinary collections and active remote receipts without synthetic pushes.
 OPS.telegram_secret=Do not regenerate,copy,source in a shell,or print the existing Telegram env file;validate only presence,mode,and key names
 OPS.telegram_test=Real tests must be explicitly authorized and labeled TEST;normal regression tests mock telegram_notify.send_alert;no package installation or live send during source validation
 OPS.logs=Use journalctl units because no separate unbounded text log is maintained
