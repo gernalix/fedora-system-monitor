@@ -19,6 +19,7 @@ import os
 from pathlib import Path
 import socket
 import sqlite3
+import time
 from typing import Any
 from uuid import uuid4
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -523,36 +524,82 @@ def _rotational_backup(source: Path, destination: Path) -> bool:
         return False
 
 
-def _backup_headroom(size: int) -> bool:
+def _backup_headroom(size: int, *, status: dict[str, Any] | None = None) -> bool:
     """Leave a third of available RAM free for other work. Unknown pressure skips the hint."""
+    reason = "unknown"
     try:
         memory = Path("/proc/meminfo").read_text().splitlines()
         available = int(next(line.split()[1] for line in memory if line.startswith("MemAvailable:"))) * 1024
         pressure = Path("/proc/pressure/memory").read_text().splitlines()
         full = next(line for line in pressure if line.startswith("full "))
         avg10 = float(next(field[6:] for field in full.split() if field.startswith("avg10=")))
-        return available >= max(4 * 1024**3, size * 3 // 2) and 0 <= avg10 < 2
+        if available < max(4 * 1024**3, size * 3 // 2):
+            reason = "low_memory"
+        elif math.isfinite(avg10) and avg10 >= 0:
+            reason = "ready" if avg10 < 2 else "pressure"
     except (OSError, ValueError, IndexError, StopIteration):
-        return False
+        pass
+    if status is not None:
+        status["reason"] = reason
+    return reason == "ready"
 
 
-def _prefetch_backup(path: Path, stack: ExitStack) -> bool:
+def _backup_reclaim() -> tuple[int, int] | None:
+    """Optional evidence of concurrent page scanning and swap writes."""
+    try:
+        counters = {key: int(value) for key, value in
+                    (line.split() for line in Path("/proc/vmstat").read_text().splitlines())
+                    if key in {"pgscan_kswapd", "pswpout"}}
+        return counters["pgscan_kswapd"] * os.sysconf("SC_PAGE_SIZE"), counters["pswpout"]
+    except (OSError, ValueError, KeyError):
+        return None
+
+
+def _prefetch_backup(path: Path, stack: ExitStack, *, previous: tuple[int, int] | None = None,
+                     report: dict[str, Any] | None = None) -> bool:
     # Keep pages reclaimable. Never dereference the mapping in Python or
     # SQLite. Linux MADV_POPULATE_READ returns an error on a failed read.
     # Some Python builds omit the constant from <asm-generic/mman-common.h>.
     populate = getattr(mmap, "MADV_POPULATE_READ", 22)
     chunk = 256 * 1024**2
+    status = report if report is not None else {}
+    status.update(prepared=False, waits=0, restarted=False, chunks=0)
     try:
         file = stack.enter_context(path.open("rb"))
         pages = stack.enter_context(mmap.mmap(file.fileno(), 0, access=mmap.ACCESS_READ))
-        for offset in range(0, len(pages), chunk):
-            if not _backup_headroom(len(pages)):
+        offset = 0
+        while offset < len(pages):
+            status["reason"] = "unknown"
+            ready = _backup_headroom(len(pages), status=status)
+            if not ready and status["reason"] != "pressure":
                 break
+            current = _backup_reclaim()
+            reclaim = (previous is not None and current is not None
+                       and current[0] - previous[0] >= chunk and current[1] > previous[1])
+            previous = current
+            if reclaim or not ready:
+                # Only a measured transient merits waiting. Two PSI windows
+                # total, shared by every chunk, inside the worker's deadline.
+                if reclaim:
+                    status["reason"] = "reclaim"
+                if status["waits"] >= 20:
+                    break
+                if reclaim and offset and not status["restarted"]:
+                    # The kernel can have evicted the prefix. Reuse resident
+                    # pages on this same mapping, never copy the database again.
+                    offset = 0
+                    status["restarted"] = True
+                status["waits"] += 1
+                time.sleep(1)
+                continue
             pages.madvise(populate, offset, min(chunk, len(pages) - offset))
+            offset += chunk
+            status["chunks"] += 1
         else:
+            status.update(prepared=True, reason="complete")
             return True
-    except (OSError, ValueError, OverflowError, MemoryError, AttributeError):
-        pass
+    except (OSError, ValueError, OverflowError, MemoryError, AttributeError) as exc:
+        status.update(reason=type(exc).__name__, errno=getattr(exc, "errno", None))
     stack.close()
     return False
 
@@ -1450,7 +1497,7 @@ class Database(AlertStorageMixin, RetentionStorageMixin):
 
     def backup(
         self, destination: str | Path,
-        *, observe_phase: Callable[[str], AbstractContextManager[None]] | None = None,
+        *, observe_phase: Callable[[str], AbstractContextManager[dict[str, Any] | None]] | None = None,
     ) -> Path:
         """Create a consistent online SQLite backup and return its path."""
 
@@ -1460,13 +1507,14 @@ class Database(AlertStorageMixin, RetentionStorageMixin):
         target_path.parent.mkdir(parents=True, exist_ok=True)
         target = sqlite3.connect(str(target_path), isolation_level=None)
         try:
+            previous = _backup_reclaim() if observe_phase else None
             with observe_phase("backup_copy") if observe_phase else nullcontext():
                 with self._connection() as source:
                     source.backup(target)
             with ExitStack() as pages:
                 if observe_phase and _rotational_backup(self.path, target_path):
-                    with observe_phase("backup_prefetch"):
-                        if _prefetch_backup(target_path, pages):
+                    with observe_phase("backup_prefetch") as report:
+                        if _prefetch_backup(target_path, pages, previous=previous, report=report):
                             # Connection-local, applies only to checking this copy.
                             target.execute("PRAGMA cache_size = -32768")
                 with observe_phase("backup_integrity") if observe_phase else nullcontext():

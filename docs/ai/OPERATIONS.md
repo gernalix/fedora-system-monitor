@@ -269,10 +269,25 @@ accede ai dati attraverso la mappatura.
 
 Prima di ogni blocco servono almeno 4 GiB disponibili e almeno 1,5 volte
 la dimensione del file. La pressione di memoria PSI full media su 10 s
-deve essere inferiore al 2%. Una misura assente, pressione eccessiva
-o un suggerimento non supportato interrompono la preparazione. Solo se
-completa, la cache pagine SQLite della connessione alla copia passa a
-32 MiB fino alla chiusura. La presenza della fase indica un tentativo.
+deve essere inferiore al 2%. Con RAM insufficiente, misura di RAM o PSI
+assente o suggerimento non supportato si passa direttamente al controllo
+completo. Solo con preparazione completa la cache SQLite della connessione
+alla copia passa a 32 MiB fino alla chiusura.
+
+Con RAM sufficiente, se la pressione supera o raggiunge la soglia, FSM
+ricontrolla ogni secondo per al massimo 20 s totali dentro i 1 200 s
+esistenti. Si ferma anche se, fra due misure, kswapd ha esaminato almeno
+256 MiB di pagine e il contatore di uscita in swap è cresciuto. In tal
+caso una parte già preparata potrebbe essere stata rimossa. Appena le
+condizioni lo permettono, FSM può ripartire dall’inizio della medesima
+mappatura una sola volta. I contatori facoltativi di /proc/vmstat sono
+globali. Non attribuire l’attività di swap al solo monitor. Il limite di
+attesa esaurito comporta il normale controllo completo senza preparazione.
+
+La presenza di `backup_prefetch` indica un tentativo. Leggere `prepared`,
+`reason`, `waits`, `restarted` e `chunks` in `resource_phases` oppure nel
+marcatore `daily_end`. I blocchi includono eventuali ripetizioni. Anche
+una preparazione completa lascia le pagine recuperabili dal kernel.
 
 In tutti i casi SQLite esegue il controllo completo sulla destinazione
 prima della retention. Il controllo completo sul database attivo dopo
@@ -280,6 +295,29 @@ la retention resta indipendente. Per verificare l'effetto sul ciclo
 ordinario sommare preparazione e controllo della copia, confrontare attese
 I/O e pressione di memoria, verificare entrambe le integrità e distinguere
 eventuali errori di inventario dal superamento del limite di 1 200 s.
+
+Il coordinatore mantiene il lock dei lavori lenti e crea una directory
+privata temporanea nella destinazione. Il worker usa il nome fornito
+dal coordinatore, verifica il proprietario e i permessi, scrive una sola
+copia e chiude SQLite dopo `PRAGMA integrity_check`. Solo allora il nome
+definitivo viene creato con un hard link sullo stesso filesystem. Una
+collisione, un file SQLite ausiliario non vuoto o un filesystem privo di
+hard link impediscono la pubblicazione. All’uscita del worker, anche in
+caso di timeout gestito, il coordinatore rimuove la propria directory.
+Una perdita di alimentazione può lasciare un residuo nascosto. I file
+precedenti alla modifica restano invariati. Accertarne la validità con
+la ricevuta del relativo giro prima di considerarli utilizzabili.
+
+Il comando `collect daily` restituisce 1 per manutenzione fallita o
+ricevuta incompleta. Con controlli negativi o incompleti non avanza
+`last-success:daily`. Verificare insieme `backup_verified`, il nome della
+copia, `retention`, `db_check.ok`, `integrity=["ok"]`, indici e assenza
+di errori delle chiavi esterne. Gli avvisi di inventario rimangono
+visibili come `partial` anche quando la manutenzione è completa. Il
+controllo rapido di ripiego rimane diagnostico. La rotazione a 14 copie
+giornaliere, 8 settimanali e 12 mensili avviene dopo il controllo
+positivo del database attivo. Un test isolato con `test_daily_backup.py`
+esercita anche l’interruzione durante l’esecuzione di SQLite.
 
 ### Costo del journal e manutenzioni interrotte
 
@@ -295,7 +333,8 @@ avviare il worker. Il recupero richiede comunque lo stesso ambito e una
 riga più recente. Questo evita di scorrere tutte le esecuzioni del minuto.
 
 Con log INFO il worker giornaliero scrive `daily_begin` e `daily_end`
-con il solo nome della fase. In caso di timeout, cercare in
+con il nome della fase, la durata finale e l’eventuale esito della
+preparazione. In caso di timeout, cercare in
 `collector_runs.details_json` il campo `subprocess.stderr`, limitato a
 1 000 caratteri. Un inizio senza fine indica l’ultima fase osservata.
 Se la diagnostica è troncata o assente, la fase rimane incerta. In caso

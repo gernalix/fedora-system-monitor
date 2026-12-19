@@ -40,6 +40,15 @@ di serie e gruppi di eventi, gli esiti della manutenzione e gli eventuali
 errori. SQLite conserva il riepilogo integrale nella tabella `summaries`.
 La CLI interattiva e l’output esplicito `--json` mantengono il dettaglio.
 
+Una copia giornaliera nuova compare con il nome definitivo solo dopo il
+controllo completo della copia stessa. La manutenzione controlla anche
+il database in uso. Se viene interrotta o manca la prova dei controlli,
+il servizio segnala un errore e mantiene la data dell’ultimo successo.
+Gli avvisi su un inventario incompleto restano distinti. Le copie già
+presenti vanno valutate insieme alla ricevuta del giorno corrispondente.
+La [guida operativa](../ai/OPERATIONS.md#lettura-della-copia-giornaliera-su-supporto-rotazionale)
+spiega come distinguere il controllo completo da quello rapido.
+
 Esistono inoltre timer orario, giornaliero alle 03:15 e settimanale domenica alle
 04:15, con tolleranza e ritardo casuale. Le modifiche alle directory software
 sono event-driven tramite una path unit.

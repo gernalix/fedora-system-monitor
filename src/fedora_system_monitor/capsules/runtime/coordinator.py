@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import socket
+import stat
 import sys
 import tempfile
 import threading
@@ -643,7 +644,7 @@ def _daily_cgroup_memory() -> dict[str, int]:
             return {}
         directory = Path("/sys/fs/cgroup") / relative.relative_to("/")
         stats = fields(directory / "memory.stat")
-        values = {f"{key}_bytes": int(stats[key]) for key in ("anon", "file", "kernel") if key in stats}
+        values = {f"{key}_bytes": int(stats[key]) for key in ("anon", "file", "file_mapped", "kernel") if key in stats}
         for key in ("current", "peak"):
             values[f"{key}_bytes"] = int((directory / f"memory.{key}").read_text())
         return values
@@ -659,14 +660,46 @@ def _record_daily_phase(phases: list[dict[str, Any]], name: str):
     started = time.monotonic()
     cpu_started = time.process_time()
     before = _daily_cgroup_memory()
+    details: dict[str, Any] = {}
     try:
-        yield
+        yield details
     finally:
         wall_ms = round((time.monotonic() - started) * 1000)
         worker_cpu_ms = round((time.process_time() - cpu_started) * 1000)
         phases.append({"phase": name, "wall_ms": wall_ms, "worker_cpu_ms": worker_cpu_ms,
-                       "memory_before": before, "memory_after": _daily_cgroup_memory()})
-        log_record(LOGGER, "daily_end", phase=name)
+                       "memory_before": before, "memory_after": _daily_cgroup_memory(), **details})
+        log_record(LOGGER, "daily_end", phase=name, wall_ms=wall_ms, **details)
+
+
+@contextmanager
+def _daily_stage(directory: Path):
+    """Only the coordinator's fresh private directory or our own local temporary."""
+    name = os.environ.get("_FSM_DAILY_STAGE")
+    if not name:
+        directory.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=directory, prefix=".fsm-daily-") as stage:
+            yield Path(stage)
+        return
+    if not name.startswith(".fsm-daily-") or Path(name).name != name:
+        raise ValueError("invalid daily backup staging name")
+    path = directory / name
+    info = path.lstat()
+    if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid()
+            or stat.S_IMODE(info.st_mode) != 0o700 or any(path.iterdir())):
+        raise ValueError("unsafe daily backup staging directory")
+    yield path
+
+
+def _live_verified(check: Any) -> bool:
+    return (isinstance(check, dict) and check.get("ok") is True and check.get("integrity") == ["ok"]
+            and check.get("foreign_key_errors") == [] and isinstance(check.get("indexes"), dict)
+            and check["indexes"].get("ok") is True)
+
+
+def _daily_verified(maintenance: Any) -> bool:
+    return (isinstance(maintenance, dict) and maintenance.get("backup_verified") is True
+            and bool(maintenance.get("backup")) and isinstance(maintenance.get("retention"), dict)
+            and _live_verified(maintenance.get("db_check")))
 
 
 def _maintenance_daily(config: dict[str, Any], db: Database) -> dict[str, Any]:
@@ -688,7 +721,16 @@ def _maintenance_daily(config: dict[str, Any], db: Database) -> dict[str, Any]:
 
     backup_directory = Path(config["monitor"]["backup_directory"])
     backup_path = backup_directory / f"monitor-{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}.sqlite3"
-    db.backup(backup_path, observe_phase=lambda name: _record_daily_phase(phases, name))
+    with _daily_stage(backup_directory) as stage:
+        candidate = stage / "candidate.sqlite3"
+        db.backup(candidate, observe_phase=lambda name: _record_daily_phase(phases, name))
+        # Publish only the fully checked, closed file. Same filesystem, no
+        # overwrite, no second copy. Never publish a database needing a WAL.
+        if any(p.stat().st_size for p in stage.iterdir() if p != candidate):
+            raise RuntimeError("daily backup has outstanding SQLite sidecars")
+        if candidate.stat().st_mode & 0o007:
+            raise RuntimeError("unsafe daily backup permissions")
+        os.link(candidate, backup_path)
     retention = config["retention"]
     with _record_daily_phase(phases, "retention"):
         retention_result = db.apply_retention(
@@ -704,21 +746,24 @@ def _maintenance_daily(config: dict[str, Any], db: Database) -> dict[str, Any]:
             alert_days=retention["alert_days"],
             inventory_daily_days=retention["inventory_daily_days"],
         )
-    pruned = _prune_backups(
-        backup_directory,
-        int(retention["backup_daily_count"]),
-        int(retention["backup_weekly_count"]),
-        int(retention["backup_monthly_count"]),
-    )
     # Keep first-time index construction off the login/minute collector path.
     # The regular independent, integrity-checked backup above precedes the DDL.
     with _record_daily_phase(phases, "summary_index"):
         db.ensure_daily_summary_index()
     with _record_daily_phase(phases, "live_integrity"):
         check = db.db_check()
+    pruned = 0
+    if _live_verified(check):
+        pruned = _prune_backups(
+            backup_directory,
+            int(retention["backup_daily_count"]),
+            int(retention["backup_weekly_count"]),
+            int(retention["backup_monthly_count"]),
+        )
     return {
         "summary": summary,
         "backup": backup_path.name,
+        "backup_verified": True,
         "backup_pruned": pruned,
         "retention": retention_result,
         "db_check": check,
@@ -851,6 +896,9 @@ def _run_scope(scope: str, config: dict[str, Any], db: Database) -> dict[str, An
                 ),
             }
         outcome = "partial" if result.errors else "ok"
+        if scope == "daily" and not _daily_verified(maintenance):
+            outcome = "error"
+            result.errors.insert(0, "daily database verification failed")
         db.finish_collector_run(
             run_id,
             outcome=outcome,
@@ -942,7 +990,22 @@ def _run_isolated_scope(args: argparse.Namespace, scope: str, config: dict[str, 
     journal_receipt = scope == "daily" and not getattr(args, "json", False) and _stdout_is_journal()
     if journal_receipt:
         command.append("--journal-receipt")
-    result = run_command(command, timeout=deadlines[scope], max_output=2_000_000)
+    directory = config.get("monitor", {}).get("backup_directory") if scope == "daily" else None
+    staging = None
+    if directory:
+        try:
+            Path(directory).mkdir(parents=True, exist_ok=True)
+            staging = tempfile.TemporaryDirectory(dir=directory, prefix=".fsm-daily-")
+        except OSError as exc:
+            # Keep the worker's failure handling, including live diagnostics.
+            LOGGER.warning("daily staging unavailable: %s", type(exc).__name__)
+    if staging is not None:
+        # The parent owns cleanup even if the worker is killed mid-check.
+        with staging as stage:
+            result = run_command(command, timeout=deadlines[scope], max_output=2_000_000,
+                                 env={"_FSM_DAILY_STAGE": Path(stage).name})
+    else:
+        result = run_command(command, timeout=deadlines[scope], max_output=2_000_000)
     if result.ok:
         try:
             payload = json.loads(result.stdout)
@@ -951,7 +1014,7 @@ def _run_isolated_scope(args: argparse.Namespace, scope: str, config: dict[str, 
         if isinstance(payload, dict) and payload.get("scope") == scope:
             return payload
     persisted = _latest_persisted_scope_result(db, scope, boundary_id)
-    if persisted is not None:
+    if persisted is not None and not (scope == "daily" and result.timed_out):
         return _daily_journal_receipt(persisted) if journal_receipt else persisted
     reason = "collector deadline exceeded" if result.timed_out else "collector subprocess failed"
     diagnostics = _subprocess_diagnostics(result)
@@ -1161,6 +1224,11 @@ def _collect_command_with_kuma_snapshot(args: argparse.Namespace, config: dict[s
         try:
             with exclusive_lock(scope_lock, timeout=0 if opportunistic else 55):
                 result = _run_isolated_scope(args, scope, config, db)
+                if (scope == "daily" and result.get("outcome") != "error"
+                        and (result.get("outcome") not in {"ok", "partial"}
+                             or not _daily_verified(result.get("maintenance")))):
+                    result = {**result, "outcome": "error",
+                              "errors": [*result.get("errors", []), "incomplete daily verification"]}
                 results.append(result)
                 if result["outcome"] in {"ok", "partial"}:
                     db.set_state(f"last-success:{scope}", time.time())
@@ -1254,6 +1322,8 @@ def _collect_command_with_kuma_snapshot(args: argparse.Namespace, config: dict[s
         )
         heartbeats.extend(item.__dict__ for item in send_event_job_heartbeats(config, ping_ms=duration))
     output: dict[str, Any] = {"results": results, "heartbeats": heartbeats}
+    if args.scope == "daily":
+        output["passed"] = not failures
     if "hourly" in scopes:
         output["service_runtime_reconciliation"] = _reconcile_megavault_service_runtime(config, db)
     log_record(LOGGER, "collection_complete", scopes=scopes, outcomes=[item["outcome"] for item in results])

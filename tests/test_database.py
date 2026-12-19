@@ -794,6 +794,7 @@ class DatabaseTests(unittest.TestCase):
                 if outcome == "unsupported":
                     pages.madvise.side_effect = OSError("unsupported hint")
                 with patch.object(storage, "_rotational_backup", return_value=True), \
+                        patch.object(storage, "_backup_reclaim", return_value=None), \
                         patch.object(storage, "_backup_headroom", side_effect=[True, outcome != "pressure"]), \
                         patch.object(storage.mmap, "mmap", return_value=pages), \
                         patch.object(storage.sqlite3, "connect", side_effect=traced):
