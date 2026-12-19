@@ -4,8 +4,7 @@ from __future__ import annotations
 
 import os
 import base64
-import importlib.util
-import json
+import subprocess
 import tomllib
 import urllib.error
 import urllib.parse
@@ -77,23 +76,41 @@ def kuma_snapshot():
 
 
 def _vault_kuma_data() -> dict[str, Any]:
-    """Use the installed host runtime; never return SDK diagnostics or cache locally."""
+    """Request only the selected field from the installed 1Password reader."""
+    reader = (Path('/usr/local/sbin/op-credential') if os.geteuid() == 0
+              else Path.home() / '.local/bin/op-credential')
+    # No shell, inherited fields, bootstrap, debug output or persistent copy.
+    # Return the selected data only over the private stdout pipe.
+    child = ("import os,stat,sys; "
+             "stat.S_ISFIFO(os.fstat(1).st_mode) or sys.exit(1); "
+             "sys.stdout.buffer.write(os.environb[b'KUMA_TOML_BASE64'])")
+    env = {k: os.environ[k] for k in ('HOME', 'USER', 'LANG', 'XDG_RUNTIME_DIR',
+                                      'DBUS_SESSION_BUS_ADDRESS') if k in os.environ}
     try:
-        base = Path('/usr/local/lib/bitwarden-fedora') if os.geteuid() == 0 else Path.home() / '.local/lib/bitwarden'
-        config_path = Path('/etc/bws-fedora/references.json') if os.geteuid() == 0 else Path.home() / '.config/bws/references.json'
-        spec = importlib.util.spec_from_file_location('fsm_kuma_bws_runtime', base / 'credential_runtime.py')
-        if spec is None or spec.loader is None:
-            raise ValueError('runtime unavailable')
-        runtime = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(runtime)
-        config = json.loads(config_path.read_text())
-        values = runtime.load_reference(config, _KUMA_REFERENCE, {_KUMA_FIELD})
-        content = base64.b64decode(values[_KUMA_FIELD], validate=True)
+        result = subprocess.run(
+            [str(reader), '--ref', _KUMA_REFERENCE, '--var', _KUMA_FIELD,
+             '--', '/usr/bin/python3', '-IBS', '-c', child],
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            env={**env, 'PATH': '/usr/bin:/bin'}, timeout=15,
+        )
+        if result.returncode or not result.stdout or len(result.stdout) > 21848:
+            raise ValueError('reader unavailable')
+        content = base64.b64decode(result.stdout, validate=True)
         if not content or len(content) > 16384:
             raise ValueError('invalid credential size')
-        return tomllib.loads(content.decode('utf-8'))
-    except Exception:
-        raise ValueError('Bitwarden Kuma credentials unavailable') from None
+        data = tomllib.loads(content.decode('utf-8'))
+        endpoints, transport = data.get('push', {}), data.get('transport', {})
+        if not isinstance(endpoints, dict) or not isinstance(transport, dict):
+            raise ValueError('invalid section')
+        # A quoted "false" must never enable plain HTTP.
+        if not isinstance(transport.get('allow_insecure_http', False), bool):
+            raise ValueError('invalid transport policy')
+        for value in endpoints.values():
+            if isinstance(value, str) and value.strip() and not urllib.parse.urlsplit(value.strip()).hostname:
+                raise ValueError('invalid endpoint')
+        return data
+    except (OSError, ValueError, TypeError, RecursionError, subprocess.TimeoutExpired):
+        raise ValueError('1Password Kuma credentials unavailable') from None
 
 
 def _kuma_data(config: dict[str, Any]) -> dict[str, Any]:
@@ -108,7 +125,7 @@ def _kuma_data(config: dict[str, Any]) -> dict[str, Any]:
             except ValueError:
                 snapshot['failed'] = True
         if snapshot.get('failed'):
-            raise ValueError('Bitwarden Kuma credentials unavailable')
+            raise ValueError('1Password Kuma credentials unavailable')
         return snapshot['data']
     if path.stat().st_mode & 0o077:
         raise ValueError('credentials file permissions are unsafe')

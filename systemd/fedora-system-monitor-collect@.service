@@ -39,4 +39,6 @@ SystemCallArchitectures=native
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
 CapabilityBoundingSet=CAP_DAC_READ_SEARCH CAP_SETGID CAP_SETUID
 ReadWritePaths=/var/lib/fedora-system-monitor /run/fedora-system-monitor /home/daniele/.local/share/megavault /home/daniele/.local/state/megavault
+# The reader owns these paths. Missing reader state must not prevent collection.
+ReadWritePaths=-/run/1password-workflows -/var/lib/1password-workflows
 InaccessiblePaths=-/home/daniele/.ssh -/home/daniele/.config/gh -/home/daniele/.codex -/home/daniele/.mozilla -/home/daniele/.config/google-chrome -/home/daniele/.pki

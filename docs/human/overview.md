@@ -116,9 +116,10 @@ La percentuale di zram è diagnostica: un alert memoria richiede evidenza da
 MemAvailable, PSI, attività swap/reclaim oppure OOM. Un disco rotazionale in
 standby non viene risvegliato per SMART.
 
-Telegram riusa esclusivamente
-`/home/daniele/.config/codex/secrets/telegram.env` con permessi `0600`;
-token e chat ID non devono essere copiati nella configurazione del progetto.
+Per gli avvisi Telegram il monitor usa `telegram_notify`. Il modulo condiviso
+gestisce la lettura da 1Password e le regole di invio. Restano validi i file
+protetti configurati esplicitamente e le credenziali fornite da systemd.
+Token e identificativi della chat restano fuori dalla configurazione del progetto.
 L’invio usa il helper condiviso `telegram_notify.py` tramite il pacchetto
 `telegram_notify`; il monitor non implementa una seconda chiamata HTTP Telegram.
 Gli avvisi sullo spazio libero passano da `telegram_notify.send_alert`, con una

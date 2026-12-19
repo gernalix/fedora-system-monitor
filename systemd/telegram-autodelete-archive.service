@@ -14,6 +14,7 @@ NoNewPrivileges=yes
 PrivateTmp=yes
 ProtectSystem=strict
 ProtectHome=read-only
+ReadWritePaths=%t/1password-workflows
 ReadWritePaths=%h/.local/share/fedora-telegram-history %h/.local/share/fedora-telegram-autodelete %h/.cache/fedora-telegram-history
 Environment=PYTHONPATH=%h/.local/libexec/fedora-telegram-history/packages
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6

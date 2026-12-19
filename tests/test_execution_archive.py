@@ -37,6 +37,17 @@ MODULE = "fedora_system_monitor.capsules.execution_archive.cli"
 PROCESS_MODULE = "fedora_system_monitor.capsules.execution_archive.process_adapter"
 
 
+class CredentialCaptureTests(unittest.TestCase):
+    def test_sensitive_cli_names_are_excluded(self):
+        from fedora_system_monitor.capsules.execution_archive.capture import exclusion
+        for line in ("op read example", "/usr/bin/op item get example", "op-files --help",
+                     "op-credential --check", "bw list", "bws --help"):
+            with self.subTest(line=line):
+                self.assertEqual(exclusion(line, "/tmp", {}), "sensitive-source")
+        self.assertIsNone(exclusion("printf scope", "/tmp", {}))
+        self.assertIsNone(exclusion("printf no-op", "/tmp", {}))
+
+
 class ArchiveTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

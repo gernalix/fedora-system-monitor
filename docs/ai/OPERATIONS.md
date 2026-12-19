@@ -120,13 +120,35 @@ an existing scheduled collection is an available source of evidence.
 
 `telegram_history_collector.py` and `telegram_autodelete_archiver.py` retrieve
 only `TELEGRAM_API_ID` and `TELEGRAM_API_HASH` from `FEDORA_TELEGRAM_API_ENV`
-through `bws-credential` at each process start, before creating a Telethon client.
-Deploy `scripts/telegram_api_credentials.py` alongside both archive scripts.
-Vault failure stops execution; API values in old config files are ignored.
+through `~/.local/bin/op-credential` at each process start, before creating a Telethon client.
+Both installers stage `scripts/telegram_api_credentials.py` next to the archive scripts
+under the dependency and session locks. The launchers load this sibling by path
+because Python safe-path mode excludes the script directory. FEU can replace the
+packages independently. Vault failure stops execution. Old API values are ignored.
+The two strict units need the reader's pre-created private directory
+`%t/1password-workflows`. Keep the rest of the user runtime tree read-only.
 The remaining peer/archive paths and authenticated session files retain their
 native custody. Existing watchers retain their startup snapshot until a normal
-restart. Disabled timers stay disabled; verification must not initiate login,
-collect chat data or send messages. Fedora desktop keyring must be unlocked.
+restart. The optional receipt watcher needs the API pair followed by the two
+selected fields from `FEDORA_TELEGRAM_ENV`. Its nested reader must preserve the
+first pair. Keep disabled timers off. Verification must never initiate login,
+collect chat data or send messages.
+
+## Switching the 1Password readers
+
+Verify the target reader and the assigned fields before activation. Preserve the
+installed files and their modes. Update only the affected modules and templates.
+The reader owner must prepare the two private directories under /run and /var/lib
+at boot. Keep strict filesystem protection on the collector and event units.
+Only those two directories need write access for reader state. Missing paths
+must leave telemetry running even when the reader cannot serve notifications.
+Keep the shared `telegram_notify` transport and alert policy with their owner.
+The default Kuma reader asks for `KUMA_TOML_BASE64` once per collection that needs
+it, including failed lookups. Each child returns its selected fields through a
+private pipe. Preserve all explicit systemd credentials and custom file providers.
+Inspect the next scheduled collection and existing heartbeat timestamps.
+For rollback restore matching files only with a verified compatible reader.
+Never switch providers automatically after an access error.
 
 ### Verifiche degli interventi e confronto all’avvio
 

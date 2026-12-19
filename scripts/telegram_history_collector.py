@@ -7,6 +7,7 @@ import datetime as dt
 import json
 import os
 import re
+import runpy
 import subprocess
 import sys
 import tempfile
@@ -339,10 +340,11 @@ def main(argv: list[str] | None = None) -> int:
         print("Collector config is missing.", file=sys.stderr)
         return 2
     try:
-        from telegram_api_credentials import with_vault_api
-        config = with_vault_api(load_env(config_path))
         if config_path.stat().st_mode & 0o077:
             raise PermissionError("collector config permissions are too broad")
+        # -P excludes the script directory. Keep the helper outside FEU packages.
+        with_vault_api = runpy.run_path(str(Path(__file__).with_name("telegram_api_credentials.py")))["with_vault_api"]
+        config = with_vault_api(load_env(config_path))
         required = ("TELEGRAM_API_ID", "TELEGRAM_API_HASH", "TELEGRAM_CHAT", "SESSION_FILE", "DATA_REPO")
         if any(not config.get(key) for key in required):
             raise ValueError("required configuration is incomplete")

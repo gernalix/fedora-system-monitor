@@ -14,7 +14,7 @@ import uuid
 
 from . import atomic_json, fingerprint
 
-DENY = re.compile(r"(?i)(chatgpt|codex|bitwarden|\bbw\b|secret|password|passwd|token|"
+DENY = re.compile(r"(?i)(chatgpt|codex|bitwarden|\bbws?\b|(?<!-)\bop\b|secret|password|passwd|token|"
                   r"credential|authorization|printenv|\benv\b|\bexport\b|\bset\b|"
                   r"\bdeclare\b|\bsudo\b|\bssh\b|\bgpg\b|\bread\b.*\s-[^\s;]*s|"
                   r"getpass|termios|stty|\.config|\.mozilla|\.local/share/(?:keyrings|.*browser)|"

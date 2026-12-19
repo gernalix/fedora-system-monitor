@@ -12,6 +12,7 @@ import tempfile
 import json
 import os
 import re
+import runpy
 import sqlite3
 import sys
 from pathlib import Path
@@ -1499,7 +1500,8 @@ def main(argv: list[str] | None = None) -> int:
         print("Collector config permissions are too broad.", file=sys.stderr)
         return 2
     try:
-        from telegram_api_credentials import with_vault_api
+        # -P excludes the script directory. Keep the helper outside FEU packages.
+        with_vault_api = runpy.run_path(str(Path(__file__).with_name("telegram_api_credentials.py")))["with_vault_api"]
         config = with_vault_api(load_env(config_path))
         if args.command == "discover":
             return asyncio.run(run_discover(config))

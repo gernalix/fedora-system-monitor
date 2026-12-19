@@ -21,6 +21,7 @@ stage=$(mktemp -d "$runtime/.install.XXXXXXXX")
 trap 'rm -rf -- "$stage"' EXIT
 /usr/bin/env -i PATH=/usr/bin:/bin HOME="$stage" \
     "$root/scripts/stage-telegram-packages.sh" "$stage/packages"
+install -m 0644 "$root/scripts/telegram_api_credentials.py" "$stage/telegram_api_credentials.py"
 if [[ -d $packages ]]; then
     previous=$(mktemp -d "$runtime/.previous.XXXXXXXX")
     /usr/bin/mv -T -- "$stage/packages" "$previous/packages"
@@ -28,3 +29,4 @@ if [[ -d $packages ]]; then
 else
     /usr/bin/mv -T -- "$stage/packages" "$packages"
 fi
+/usr/bin/mv -fT -- "$stage/telegram_api_credentials.py" "$runtime/telegram_api_credentials.py"

@@ -15,6 +15,7 @@ NoNewPrivileges=yes
 PrivateTmp=yes
 ProtectSystem=strict
 ProtectHome=read-only
+ReadWritePaths=%t/1password-workflows
 ReadWritePaths=%h/.local/share/fedora-telegram-history %h/.cache/fedora-telegram-history
 Environment=PYTHONDONTWRITEBYTECODE=1
 Environment=PYTHONPATH=%h/.local/libexec/fedora-telegram-history/packages

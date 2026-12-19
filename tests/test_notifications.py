@@ -58,6 +58,18 @@ def _filesystem_metric(identity: str, mount_point: str, free_bytes: int) -> dict
 
 
 class NotificationTests(unittest.TestCase):
+    def test_strict_kuma_consumers_allow_only_the_reader_state_directories(self) -> None:
+        units = Path(__file__).resolve().parents[1] / "systemd"
+        allowed = {"-/run/1password-workflows", "-/var/lib/1password-workflows"}
+        for unit in ("fedora-system-monitor-collect@.service", "fedora-system-monitor-events.service"):
+            text = (units / unit).read_text()
+            self.assertIn("ProtectSystem=strict", text)
+            self.assertNotIn("RuntimeDirectory=1password-workflows", text)
+            paths = [path for line in text.splitlines() if line.startswith("ReadWritePaths=")
+                     for path in line.partition("=")[2].split() if "1password" in path]
+            self.assertEqual(set(paths), allowed)
+            self.assertEqual(len(paths), 2)
+
     def test_requires_private_https_credentials(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "kuma.toml"
@@ -127,22 +139,55 @@ class NotificationTests(unittest.TestCase):
 
     def test_kuma_vault_uses_selected_field_and_host_runtime(self) -> None:
         import base64
+        import subprocess
         from fedora_system_monitor.capsules import notifications as module
+        content = base64.b64encode(b'[push]\nsystem="https://example.test/current"\n')
         for uid in (0, 1000):
-            runtime = SimpleNamespace(load_reference=mock.Mock(return_value={
-                'KUMA_TOML_BASE64': base64.b64encode(b'[push]\nsystem="https://example.test/current"\n').decode()
-            }))
-            loader = SimpleNamespace(exec_module=mock.Mock())
-            spec = SimpleNamespace(loader=loader)
-            with self.subTest(uid=uid), patch.object(module.os, 'geteuid', return_value=uid), \
-                 patch.object(module.importlib.util, 'spec_from_file_location', return_value=spec) as get_spec, \
-                 patch.object(module.importlib.util, 'module_from_spec', return_value=runtime), \
-                 patch.object(Path, 'read_text', return_value='{"references":{}}'):
+            with (self.subTest(uid=uid), patch.object(module.os, 'geteuid', return_value=uid),
+                  patch.object(subprocess, 'run', return_value=subprocess.CompletedProcess(
+                      [], 0, content)) as run,
+                  patch.dict(os.environ, {'KUMA_TOML_BASE64':'old', 'OP_SERVICE_ACCOUNT_TOKEN':'blocked',
+                                          'OP_SESSION_fixture': 'blocked', 'BWS_ACCESS_TOKEN':'blocked'}),
+                  patch.object(Path, 'read_text', side_effect=AssertionError('unexpected legacy file'))):
                 self.assertIn('system', module._vault_kuma_data()['push'])
-                runtime.load_reference.assert_called_once_with(
-                    {'references': {}}, 'FEDORA_SYSTEM_MONITOR_KUMA_ENV', {'KUMA_TOML_BASE64'})
-                expected = Path('/usr/local/lib/bitwarden-fedora') if uid == 0 else Path.home() / '.local/lib/bitwarden'
-                self.assertEqual(get_spec.call_args.args[1], expected / 'credential_runtime.py')
+                run.assert_called_once()
+                command = run.call_args.args[0]
+                expected = '/usr/local/sbin/op-credential' if uid == 0 else str(Path.home() / '.local/bin/op-credential')
+                self.assertEqual(command[:8], [expected, '--ref', 'FEDORA_SYSTEM_MONITOR_KUMA_ENV',
+                                              '--var', 'KUMA_TOML_BASE64', '--', '/usr/bin/python3', '-IBS'])
+                self.assertNotIn('old', command)
+                self.assertFalse(any('blocked' == v or 'old' == v for v in run.call_args.kwargs['env'].values()))
+                self.assertEqual(run.call_args.kwargs['stdin'], subprocess.DEVNULL)
+                self.assertEqual(run.call_args.kwargs['stdout'], subprocess.PIPE)
+                self.assertEqual(run.call_args.kwargs['stderr'], subprocess.DEVNULL)
+
+    def test_invalid_kuma_responses_are_private_and_not_retried(self) -> None:
+        import base64
+        import subprocess
+        from fedora_system_monitor.capsules import notifications as module
+        for response in [b'', b'not a field!', base64.b64encode(b'wrong format'),
+                         base64.b64encode(b'push=2'),
+                         base64.b64encode(b'transport=1'),
+                         base64.b64encode(b'[push]\nsystem="https://[bad"'),
+                         base64.b64encode(b'[push]\nsystem="https:///path"'),
+                         base64.b64encode(b'[push]\nsystem="http://example.test/x"\n'
+                                          b'[transport]\nallow_insecure_http="false"'),
+                         base64.b64encode(b'X' * 16385), base64.b64encode(b'\xff'),
+                         PermissionError('synthetic detail'), subprocess.TimeoutExpired(['test'], 1),
+                         subprocess.CompletedProcess([], 78, base64.b64encode(b'[push]'), b'private')]:
+            def fake(*args, **kwargs):
+                if isinstance(response, Exception):
+                    raise response
+                return subprocess.CompletedProcess([], 0, response) if isinstance(response, bytes) else response
+            with (self.subTest(kind=type(response).__name__), patch.dict(os.environ, {}, clear=True),
+                  patch.object(subprocess, 'run', side_effect=fake) as run, module.kuma_snapshot(),
+                  patch.object(Path, 'read_text', side_effect=AssertionError("legacy read"))):
+                self.assertEqual(module._load_endpoints({}), {})
+                self.assertEqual(module._load_endpoints({}), {})
+                self.assertFalse(integration_status({})['configured'])
+                with self.assertRaisesRegex(ValueError, '^1Password Kuma credentials unavailable$'):
+                    module._kuma_data({})
+                run.assert_called_once()
 
     def test_native_kuma_file_precedes_default_vault(self) -> None:
         from fedora_system_monitor.capsules import notifications as module

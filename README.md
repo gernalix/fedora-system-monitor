@@ -62,17 +62,18 @@ Per i servizi systemd il percorso preferito per i segreti è
 `$CREDENTIALS_DIRECTORY`: `uptime-kuma.toml` e `telegram.env` vengono letti
 da lì quando presenti, così le unità possono usare `LoadCredential=` o
 `LoadCredentialEncrypted=`. Il percorso predefinito Kuma usa ora `FEDORA_SYSTEM_MONITOR_KUMA_ENV`, campo
-`KUMA_TOML_BASE64`, attraverso il runtime Bitwarden Fedora root o desktop.
-Ogni ciclo di raccolta legge il vault una volta e mantiene i campi solo in memoria
-fino alla fine del ciclo; il ciclo successivo usa la versione corrente. Le
+`KUMA_TOML_BASE64`. Il lettore 1Password è `/usr/local/sbin/op-credential`
+per root e `~/.local/bin/op-credential` per l’utente. Il primo accesso nel ciclo
+richiede il campo una sola volta. FSM riusa in memoria anche l’esito di un errore
+fino alla fine del ciclo. Il ciclo successivo effettua una nuova richiesta. Le
 letture fuori dal ciclo, incluse quelle del daemon, recuperano la versione
 corrente a ogni richiesta. Un errore non riattiva il vecchio file locale. Il
 TOML conserva categorie e politica di
 trasporto. I file nativi systemd e i percorsi espliciti diversi dal vecchio
 predefinito restano provider intenzionali e devono essere `0600`.
-La copia precedente resta solo per il ripristino. Il runtime root richiede la
-registrazione della stessa entry nella propria mappa dei riferimenti.
-L’invio Telegram passa esclusivamente dal helper condiviso `telegram_notify.py`,
+Il lettore gestisce il riuso protetto. Una chiamata al lettore può essere
+soddisfatta localmente. Prima del passaggio verificare il riferimento nel
+contesto del servizio. L’invio Telegram passa dal modulo condiviso `telegram_notify.py`,
 installato come pacchetto Python `telegram_notify`.
 Il timer di context indexing correla inoltre il DB locale con il mirror ActivityWatch e produce timeline/bundle incidenti bounded; la pubblicazione Git del repo derivato è opzionale e fail-closed. Vedere [Context Index](docs/human/context-index.md).
 
@@ -114,15 +115,17 @@ git diff --check
 
 Versione: `1.3.1`. Attività: `482731`.
 
-### Oracle probe credentials from Bitwarden
+### Oracle probe credentials from 1Password
 
 The Oracle probe unit requires the matching `fedora-system-monitor-oracle-credentials.service`
-template to finish successfully before `LoadCredential`. The existing Oracle
-`bws-files` runtime decodes only `ORACLE_PUSH_TOML_BASE64` from
+template to finish successfully before `LoadCredential`. The Oracle reader
+`/usr/local/sbin/op-files` decodes only `ORACLE_PUSH_TOML_BASE64` from
 `ORACLE_SYSTEM_MONITOR_PROBE_ENV` into root-private temporary files under `/run`.
-The native parser and endpoint mapping remain unchanged. Each new job start
-refreshes the credential snapshot; jobs already running retain their startup
-credentials. A failed vault read blocks startup, with no fallback to the legacy
+Keep the existing `/run/bitwarden-files/` path as a temporary compatibility
+name for `LoadCredential`. It requires no legacy executable. The native parser
+and endpoint mapping remain unchanged. Each new job start refreshes the
+credential snapshot. Running jobs retain their startup credentials. A failed vault read blocks startup, with no fallback to the legacy
 TOML. Install the producer together with the consumer template after registering
-the reference in the Oracle runtime; preserve protected legacy configuration for
-rollback. Do not run probes or send Kuma heartbeats as an installation check.
+the reference in the Oracle runtime. Keep protected recovery copies.
+Leave disabled probes off. Verify existing service receipts without starting
+probes or sending test heartbeats.

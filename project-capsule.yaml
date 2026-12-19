@@ -217,8 +217,8 @@ safety:
   - Resource rescue never force-kills or automatically closes apps or tabs; identity
     and confirmation expire and must be revalidated. Chrome metrics remain partial
     without inventing per-tab resource attribution.
-  - Retrieve only required fields through the appropriate Bitwarden runtime; ordered
-    file preparation must finish before LoadCredential. Collection snapshots refresh
+  - Retrieve only required fields through the appropriate 1Password reader.
+    File preparation must finish before LoadCredential. Collection snapshots refresh
     on the next cycle, and running processes retain startup credentials.
   risky_operations:
   - scripts/install.sh changes installed runtime and systemd units; use only for an
@@ -268,7 +268,7 @@ validation_hooks:
   safe: true
 change_verification:
 - paths: ["docs/ai/OPERATIONS.md", "docs/ai/PROJECT.md", "docs/ai/SCHEMA.md", "README.md",
-          "docs/human/internet-quality.md", "docs/human/uptime-kuma.md", "docs/human/timer-calendar.md"]
+          "docs/human/overview.md", "docs/human/internet-quality.md", "docs/human/uptime-kuma.md", "docs/human/timer-calendar.md"]
   commands: [lint]
 - paths:
   - src/*

@@ -3,7 +3,7 @@
 ## Qualità Internet del ThinkPad
 
 Il produttore opzionale usa soltanto la chiave `internet_quality` nel TOML
-Bitwarden di FSM. Il monitor Push ha stato normale, intervallo 240 s,
+di FSM in 1Password. Il monitor Push ha stato normale, intervallo 240 s,
 due tentativi a 90 s e nessun canale Telegram collegato direttamente.
 La procedura per Kuma 3, la distinzione tra dato mancante e degrado
 e la verifica dei marker sono nella [guida operativa](internet-quality.md#uptime-kuma).
@@ -85,9 +85,13 @@ riconciliazione. Sul runtime reale è ammessa anche la riconciliazione transazio
 diretta del DB Kuma: backup consistente, modifica con Kuma fermo quando richiesto,
 riavvio e readback autorevole sono parte dell'acceptance.
 
-Gli URL sono in `/home/daniele/.config/codex/secrets/fedora_system_monitor_uptime_kuma.toml`,
-con modo `0600`. Non vanno mai stampati, copiati nei documenti o
-committati. Il runtime non usa cookie o credenziali Kuma.
+Per impostazione predefinita FSM richiede a `op-credential` il solo campo
+`KUMA_TOML_BASE64` del profilo `FEDORA_SYSTEM_MONITOR_KUMA_ENV`.
+Il vecchio percorso nella configurazione indica questo profilo. Se il lettore
+fallisce, il monitor non riprova dal vecchio file. I file nativi di systemd
+e i percorsi personalizzati espliciti restano validi con permessi privati.
+Gli URL restano fuori da log, documenti e Git. I push non usano cookie
+o credenziali amministrative Kuma.
 
 ### Capture C2 storico (ritirato; non riattivare)
 

@@ -221,7 +221,7 @@ normale, intervallo 240 s, due retry a 90 s, nessuna notifica Kuma
 collegata. Prima di creare, controllare unicità nel servizio Oracle.
 Su Kuma 3 usare una sessione amministrativa autenticata temporanea.
 Lasciare il monitor in pausa fino a quando il produttore è disponibile.
-Aggiungere soltanto la nuova voce `[push]` al TOML del consumer Bitwarden
+Aggiungere soltanto la nuova voce `[push]` al TOML del profilo 1Password
 `FEDORA_SYSTEM_MONITOR_KUMA_ENV`, campo `KUMA_TOML_BASE64`, con backup
 protetto e controllo di revisione. Mantenere invariati gli altri valori.
 Niente token in Git, argomenti o log. Chiudere la sessione amministrativa.
