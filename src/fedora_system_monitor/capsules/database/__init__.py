@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from contextlib import AbstractContextManager, ExitStack, contextmanager, nullcontext
+from contextlib import AbstractContextManager, ExitStack, closing, contextmanager, nullcontext
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
@@ -19,6 +19,8 @@ import os
 from pathlib import Path
 import socket
 import sqlite3
+import stat
+import tempfile
 import time
 from typing import Any
 from uuid import uuid4
@@ -512,16 +514,145 @@ _MIGRATION_7_STATEMENTS = (
 )
 
 
-def _rotational_backup(source: Path, destination: Path) -> bool:
-    """Only consider large copies on a separate, known rotational device."""
+def _separate_rotational_device(source: Path, destination: Path) -> bool:
     try:
         info = destination.stat()
-        if not 64 * 1024**2 <= info.st_size <= 8 * 1024**3 or source.stat().st_dev == info.st_dev:
+        if source.stat().st_dev == info.st_dev:
             return False
         device = f"{os.major(info.st_dev)}:{os.minor(info.st_dev)}"
         return (Path("/sys/dev/block") / device / "queue/rotational").read_text().strip() == "1"
     except OSError:
         return False
+
+
+def _rotational_backup(source: Path, destination: Path) -> bool:
+    """Only prefetch bounded copies on another known rotational device."""
+    try:
+        return (64 * 1024**2 <= destination.stat().st_size <= 8 * 1024**3
+                and _separate_rotational_device(source, destination))
+    except OSError:
+        return False
+
+
+def _restore_space(folder: Path, size: int) -> bool:
+    """Leave room for the live database, other writers and filesystem metadata."""
+    try:
+        space = os.statvfs(folder)
+    except OSError:
+        return False
+    remaining = space.f_bavail * space.f_frsize - size
+    return remaining >= max(8 * 1024**3, size, space.f_blocks * space.f_frsize // 10)
+
+
+def _can_restore(source: Path, destination: Path, size: int) -> bool:
+    if size < 64 * 1024**2 or not _separate_rotational_device(source, destination):
+        return False
+    parent = source.parent
+    info = parent.lstat()
+    return (stat.S_ISDIR(info.st_mode) and info.st_uid == os.geteuid()
+            and not info.st_mode & 0o022 and source.resolve(strict=True) == source
+            and source.is_file() and source.stat().st_uid == os.geteuid()
+            and source.stat().st_dev == info.st_dev and _restore_space(parent, size))
+
+
+@contextmanager
+def daily_restore_stage(source: Path, destination: Path) -> Iterator[str]:
+    """The coordinator owns cleanup even if the worker hits its deadline."""
+    stage = None
+    try:
+        if _can_restore(source, destination, source.stat().st_size):
+            stage = tempfile.TemporaryDirectory(dir=source.parent, prefix=".fsm-verify-")
+    except OSError:
+        # No restore started. The original full check is still available.
+        pass
+    if stage is None:
+        yield ""
+    else:
+        with stage as directory:
+            yield Path(directory).name
+
+
+def _restore_file(source: Path, candidate: Path, name: str) -> Path | None:
+    if not name:
+        return None
+    if not name.startswith(".fsm-verify-") or Path(name).name != name:
+        raise StorageError("invalid verification directory")
+    folder = source.parent / name
+    info = folder.lstat()
+    if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid()
+            or stat.S_IMODE(info.st_mode) != 0o700 or info.st_dev != source.stat().st_dev
+            or any(folder.iterdir())):
+        raise StorageError("unsafe verification directory")
+    # Recheck capacity against the actual snapshot, including committed WAL pages.
+    if not _can_restore(source, candidate, candidate.stat().st_size):
+        return None
+    return folder / "restore.sqlite3"
+
+
+def _checked_image(path: Path) -> os.stat_result:
+    info = path.lstat()
+    if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
+            or info.st_nlink != 1 or info.st_size <= 0 or info.st_mode & 0o007):
+        raise StorageError("unsafe verification image")
+    for suffix in ("-wal", "-journal"):
+        extra = path.with_name(path.name + suffix)
+        if extra.is_symlink() or (extra.exists() and extra.stat().st_size):
+            raise StorageError("unexpected SQLite sidecar")
+    return info
+
+
+def _verify_integrity(connection: sqlite3.Connection) -> None:
+    if connection.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
+        raise StorageError("backup integrity check failed")
+
+
+_Observer = Callable[[str], AbstractContextManager[dict[str, Any] | None]]
+
+
+def _verify_restored(candidate: Path, restored: Path, observe_phase: _Observer) -> None:
+    """Check a private restore and bind the result to every byte being published."""
+    block = 1024**2
+    original = _checked_image(candidate)
+    with observe_phase("backup_restore") as report:
+        with candidate.open("rb") as src:
+            fd = os.open(restored, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
+            with os.fdopen(fd, "wb") as dst:
+                while chunk := src.read(block):
+                    if dst.write(chunk) != len(chunk):
+                        raise StorageError("short restore write")
+                dst.flush()
+                os.fsync(dst.fileno())
+        local = _checked_image(restored)
+        if local.st_size != original.st_size:
+            raise StorageError("incomplete restore")
+        if report is not None:
+            report["restored_bytes"] = local.st_size
+    with observe_phase("backup_integrity"):
+        # On Fedora's SQLite a mode=ro connection can skip CHECK violations.
+        # Open only this disposable image with rw (no create), forbid writes,
+        # then compare it to the still-closed original after the full check.
+        with closing(sqlite3.connect(restored.as_uri() + "?mode=rw", uri=True)) as connection:
+            connection.execute("PRAGMA query_only = ON")
+            connection.execute("PRAGMA trusted_schema = OFF")
+            connection.execute("PRAGMA cache_size = -32768")
+            _verify_integrity(connection)
+    with observe_phase("backup_compare") as report:
+        checked = 0
+        with candidate.open("rb") as disk, restored.open("rb") as local_copy:
+            while chunk := disk.read(block):
+                if local_copy.read(len(chunk)) != chunk:
+                    raise StorageError("restored bytes differ")
+                checked += len(chunk)
+            if checked != original.st_size or local_copy.read(1):
+                raise StorageError("restored length differs")
+        for path, before in ((candidate, original), (restored, local)):
+            after = _checked_image(path)
+            if (not os.path.samestat(before, after) or before.st_size != after.st_size
+                    or before.st_ctime_ns != after.st_ctime_ns):
+                raise StorageError("verification image changed")
+        if report is not None:
+            report["verified_bytes"] = checked
+        restored.unlink()
 
 
 def _backup_headroom(size: int, *, status: dict[str, Any] | None = None) -> bool:
@@ -1497,7 +1628,8 @@ class Database(AlertStorageMixin, RetentionStorageMixin):
 
     def backup(
         self, destination: str | Path,
-        *, observe_phase: Callable[[str], AbstractContextManager[dict[str, Any] | None]] | None = None,
+        *, observe_phase: _Observer | None = None,
+        restore_stage: str = "",
     ) -> Path:
         """Create a consistent online SQLite backup and return its path."""
 
@@ -1505,12 +1637,9 @@ class Database(AlertStorageMixin, RetentionStorageMixin):
         if str(target_path.resolve()) == str(self.path.resolve()):
             raise StorageError("backup destination must differ from database path")
         target_path.parent.mkdir(parents=True, exist_ok=True)
-        target = sqlite3.connect(str(target_path), isolation_level=None)
-        try:
-            previous = _backup_reclaim() if observe_phase else None
-            with observe_phase("backup_copy") if observe_phase else nullcontext():
-                with self._connection() as source:
-                    source.backup(target)
+        previous = _backup_reclaim() if observe_phase else None
+
+        def direct_check(target: sqlite3.Connection) -> None:
             with ExitStack() as pages:
                 if observe_phase and _rotational_backup(self.path, target_path):
                     with observe_phase("backup_prefetch") as report:
@@ -1518,11 +1647,25 @@ class Database(AlertStorageMixin, RetentionStorageMixin):
                             # Connection-local, applies only to checking this copy.
                             target.execute("PRAGMA cache_size = -32768")
                 with observe_phase("backup_integrity") if observe_phase else nullcontext():
-                    result = target.execute("PRAGMA integrity_check").fetchone()[0]
-                    if result != "ok":
-                        raise StorageError(f"backup integrity check failed: {result}")
-        finally:
-            target.close()
+                    _verify_integrity(target)
+
+        with closing(sqlite3.connect(str(target_path), isolation_level=None)) as target:
+            with observe_phase("backup_copy") if observe_phase else nullcontext():
+                with self._connection() as source:
+                    source.backup(target)
+            if not (observe_phase and restore_stage):
+                direct_check(target)
+        if observe_phase and restore_stage:
+            # Only copy a closed, self-contained image in the private daily stage.
+            os.chmod(target_path, 0o600, follow_symlinks=False)
+            _checked_image(target_path)
+            restored = _restore_file(self.path, target_path, restore_stage)
+            if restored is not None:
+                _verify_restored(target_path, restored, observe_phase)
+            else:
+                # The snapshot may have grown beyond the initial space budget.
+                with closing(sqlite3.connect(str(target_path), isolation_level=None)) as target:
+                    direct_check(target)
         try:
             os.chmod(target_path, 0o640)
         except OSError:

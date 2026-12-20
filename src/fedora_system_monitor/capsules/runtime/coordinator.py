@@ -32,7 +32,7 @@ from fedora_system_monitor.capsules.command import (
     run_command,
 )
 from fedora_system_monitor.capsules.config import load_config, redact_text, validate_config
-from fedora_system_monitor.capsules.database import Database
+from fedora_system_monitor.capsules.database import Database, daily_restore_stage
 from fedora_system_monitor.capsules.internet import settings as internet_settings
 from fedora_system_monitor.capsules.event_jobs import send_event_job_heartbeats
 from fedora_system_monitor.capsules.eventing import (
@@ -696,9 +696,26 @@ def _live_verified(check: Any) -> bool:
             and check["indexes"].get("ok") is True)
 
 
+def _restored_bytes_verified(phases: Any, file_size: int | None = None) -> bool:
+    """Direct checks have no restore. A restore needs the full sequence and equal sizes."""
+    if not isinstance(phases, list) or not all(isinstance(step, dict) for step in phases):
+        return False
+    names = [step.get("phase") for step in phases]
+    if "backup_restore" not in names and "backup_compare" not in names:
+        return True
+    expected = ["backup_copy", "backup_restore", "backup_integrity", "backup_compare"]
+    if [name for name in names if name in expected] != expected:
+        return False
+    restored = phases[names.index("backup_restore")].get("restored_bytes")
+    verified = phases[names.index("backup_compare")].get("verified_bytes")
+    return (type(restored) is int and type(verified) is int and restored == verified > 0
+            and (file_size is None or file_size == verified))
+
+
 def _daily_verified(maintenance: Any) -> bool:
     return (isinstance(maintenance, dict) and maintenance.get("backup_verified") is True
             and bool(maintenance.get("backup")) and isinstance(maintenance.get("retention"), dict)
+            and _restored_bytes_verified(maintenance.get("resource_phases", []))
             and _live_verified(maintenance.get("db_check")))
 
 
@@ -723,13 +740,16 @@ def _maintenance_daily(config: dict[str, Any], db: Database) -> dict[str, Any]:
     backup_path = backup_directory / f"monitor-{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}.sqlite3"
     with _daily_stage(backup_directory) as stage:
         candidate = stage / "candidate.sqlite3"
-        db.backup(candidate, observe_phase=lambda name: _record_daily_phase(phases, name))
+        db.backup(candidate, observe_phase=lambda name: _record_daily_phase(phases, name),
+                  restore_stage=os.environ.get("_FSM_DAILY_VERIFY", ""))
         # Publish only the fully checked, closed file. Same filesystem, no
         # overwrite, no second copy. Never publish a database needing a WAL.
         if any(p.stat().st_size for p in stage.iterdir() if p != candidate):
             raise RuntimeError("daily backup has outstanding SQLite sidecars")
         if candidate.stat().st_mode & 0o007:
             raise RuntimeError("unsafe daily backup permissions")
+        if not _restored_bytes_verified(phases, candidate.stat().st_size):
+            raise RuntimeError("incomplete daily restore verification")
         os.link(candidate, backup_path)
     retention = config["retention"]
     with _record_daily_phase(phases, "retention"):
@@ -1001,9 +1021,10 @@ def _run_isolated_scope(args: argparse.Namespace, scope: str, config: dict[str, 
             LOGGER.warning("daily staging unavailable: %s", type(exc).__name__)
     if staging is not None:
         # The parent owns cleanup even if the worker is killed mid-check.
-        with staging as stage:
+        with staging as stage, daily_restore_stage(db.path, Path(stage)) as verify:
             result = run_command(command, timeout=deadlines[scope], max_output=2_000_000,
-                                 env={"_FSM_DAILY_STAGE": Path(stage).name})
+                                 env={"_FSM_DAILY_STAGE": Path(stage).name,
+                                      "_FSM_DAILY_VERIFY": verify})
     else:
         result = run_command(command, timeout=deadlines[scope], max_output=2_000_000)
     if result.ok:

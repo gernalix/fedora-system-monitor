@@ -7,7 +7,7 @@ CADENCE.hourly=Software/update snapshot,DNF and Flatpak history deltas,manual me
 CADENCE.daily=Full inventories,detailed SMART/NVMe,battery health,Btrfs device and scrub health,directory sizes,DB integrity,backup,retention,daily summary,and unit validation
 CADENCE.daily_summary=Daily maintenance builds the optional idx_metrics_daily_other_latest index after the verified backup and retention. The report also reads older backups without that index. The first build can briefly hold the SQLite writer.
 CADENCE.daily_integrity=The daily integrity metric comes from the full live database check after retention. The online backup still has its own full validation before retention. If daily maintenance aborts before producing a full live result, a quick check attempts to preserve live health diagnostics and the original maintenance failure remains authoritative.
-CADENCE.daily_resources=Daily maintenance includes numeric resource_phases records in the collector-run receipt and journal output for summary, backup copy, optional backup prefetch, backup integrity, retention, summary index and live integrity. Each record includes phase wall time, worker CPU and available cgroup memory counters at the start and end. The memory peak covers the whole invocation up to that point.
+CADENCE.daily_resources=Daily maintenance records resource_phases for summary, backup copy, optional restore or prefetch, full backup integrity, byte comparison for restored images, retention, summary index and live integrity. Each record includes phase wall time, worker CPU and available cgroup memory counters at the start and end. The memory peak covers the whole invocation up to that point.
 CADENCE.weekly=Full self-validation,systemd verify,database growth,index and integrity checks,retention,inventory comparison,configuration validation,and source availability
 CADENCE.alert_state=Metric conditions share one SQLite transaction per collection. Release it before external commands and notification delivery. After a timeout the coordinator records failure on its own interrupted run with counts of committed samples. The Kuma category message includes the failed scope. The configured deadlines still apply.
 CADENCE.fast_lock=Minute collection and its Kuma heartbeats never wait for a maintenance-held slow lock. Due five/fifteen-minute work is explicitly deferred without advancing last-success and retried by the next fast tick; existing alerts remain active. Explicit slow jobs retain normal locking and failures.
@@ -260,9 +260,46 @@ questo sintomo. Il dato vale per quel campione, non per ogni backup.
 
 ### Lettura della copia giornaliera su supporto rotazionale
 
-Per la copia giornaliera su un altro dispositivo identificato come
-rotazionale da sysfs, fra 64 MiB e 8 GiB inclusi, FSM può preparare le
-pagine prima di `backup_integrity`. La fase `backup_prefetch` usa una
+Il coordinatore mantiene il lock dei lavori lenti e crea una directory
+privata temporanea nella destinazione. Il worker verifica il nome fornito
+dal coordinatore, il proprietario e i permessi. Esegue un solo backup
+online con SQLite. Il limite complessivo rimane di 1 200 secondi.
+
+**Ripristino di prova.** Per una copia giornaliera di almeno 64 MiB su
+un altro dispositivo riconosciuto come rotazionale da sysfs, il
+coordinatore può predisporre una seconda directory privata temporanea
+`.fsm-verify-*` accanto al database in uso. Il disco di origine deve
+conservare, oltre allo spazio per il file, il maggiore fra 8 GiB, un’altra
+volta la dimensione della copia e il 10% della capacità. Il controllo si
+ripete sulla dimensione effettiva della copia chiusa. La directory deve
+appartenere all'utente del processo, essere vuota e avere permessi 0700.
+
+1. In `backup_restore` il worker rilegge in ordine il file chiuso sulla
+   destinazione. Scrive il ripristino temporaneo con permessi 0600 nella
+   directory privata e attende la sincronizzazione del file. I blocchi
+   sono di 1 MiB. Il database attivo continua ad accettare scritture.
+2. In `backup_integrity` esegue il [controllo SQLite completo](https://www.sqlite.org/pragma.html#pragma_integrity_check)
+   sul ripristino. Apre esclusivamente il file temporaneo già esistente
+   con `mode=rw` e imposta `query_only=ON` e `trusted_schema=OFF`.
+   Su Fedora con SQLite 3.54.1, `mode=ro` ha restituito `ok` davanti a
+   una violazione di `CHECK` creata nella prova. Il test di regressione
+   richiede che questa violazione impedisca la pubblicazione.
+3. In `backup_compare` confronta tutti i byte del file verificato con
+   una seconda lettura sequenziale della copia da pubblicare. Verifica
+   identità e stabilità dei file. I conteggi positivi `restored_bytes`
+   e `verified_bytes` devono coincidere con la dimensione della copia.
+   Prima della pubblicazione elimina il file del ripristino.
+
+Una volta iniziato il ripristino, errori di lettura, scrittura, verifica,
+confronto o rimozione fermano la manutenzione. Non viene promossa la
+copia incompleta. Il confronto verifica i byte letti dal sistema operativo
+e non diagnostica lo stato fisico del supporto.
+
+**Verifica diretta.** Se il ripristino non è applicabile o manca spazio
+prima di iniziarlo, SQLite controlla direttamente il file di destinazione.
+Per copie fra 64 MiB e 8 GiB inclusi su un altro dispositivo riconosciuto
+come rotazionale, FSM può preparare le pagine prima di
+`backup_integrity`. La fase `backup_prefetch` usa una
 mappatura in sola lettura e `MADV_POPULATE_READ` su blocchi di 256 MiB.
 La memoria dei file resta recuperabile dal kernel. Il processo non
 accede ai dati attraverso la mappatura.
@@ -271,8 +308,8 @@ Prima di ogni blocco servono almeno 4 GiB disponibili e almeno 1,5 volte
 la dimensione del file. La pressione di memoria PSI full media su 10 s
 deve essere inferiore al 2%. Con RAM insufficiente, misura di RAM o PSI
 assente o suggerimento non supportato si passa direttamente al controllo
-completo. Solo con preparazione completa la cache SQLite della connessione
-alla copia passa a 32 MiB fino alla chiusura.
+completo. Nella verifica diretta solo con preparazione completa la cache
+SQLite della connessione alla copia passa a 32 MiB fino alla chiusura.
 
 Con RAM sufficiente, se la pressione supera o raggiunge la soglia, FSM
 ricontrolla ogni secondo per al massimo 20 s totali dentro i 1 200 s
@@ -289,21 +326,18 @@ La presenza di `backup_prefetch` indica un tentativo. Leggere `prepared`,
 marcatore `daily_end`. I blocchi includono eventuali ripetizioni. Anche
 una preparazione completa lascia le pagine recuperabili dal kernel.
 
-In tutti i casi SQLite esegue il controllo completo sulla destinazione
-prima della retention. Il controllo completo sul database attivo dopo
-la retention resta indipendente. Per verificare l'effetto sul ciclo
-ordinario sommare preparazione e controllo della copia, confrontare attese
-I/O e pressione di memoria, verificare entrambe le integrità e distinguere
-eventuali errori di inventario dal superamento del limite di 1 200 s.
+**Pubblicazione.** In entrambi i percorsi il controllo della copia deve
+concludersi prima della retention. Il controllo completo sul database
+attivo dopo la retention resta indipendente. Per valutare il ciclo
+ordinario sommare le durate delle fasi `backup_*` ed esaminare le attese
+I/O e la pressione di memoria. Distinguere gli errori di inventario dal
+superamento del tempo massimo.
 
-Il coordinatore mantiene il lock dei lavori lenti e crea una directory
-privata temporanea nella destinazione. Il worker usa il nome fornito
-dal coordinatore, verifica il proprietario e i permessi, scrive una sola
-copia e chiude SQLite dopo `PRAGMA integrity_check`. Solo allora il nome
-definitivo viene creato con un hard link sullo stesso filesystem. Una
-collisione, un file SQLite ausiliario non vuoto o un filesystem privo di
+Solo la copia verificata riceve il nome definitivo, tramite un hard link
+sullo stesso filesystem. Una collisione, un file SQLite ausiliario
+non vuoto o un filesystem privo di
 hard link impediscono la pubblicazione. All’uscita del worker, anche in
-caso di timeout gestito, il coordinatore rimuove la propria directory.
+caso di timeout gestito, il coordinatore rimuove le directory create.
 Una perdita di alimentazione può lasciare un residuo nascosto. I file
 precedenti alla modifica restano invariati. Accertarne la validità con
 la ricevuta del relativo giro prima di considerarli utilizzabili.

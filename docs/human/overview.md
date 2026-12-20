@@ -41,8 +41,15 @@ errori. SQLite conserva il riepilogo integrale nella tabella `summaries`.
 La CLI interattiva e l’output esplicito `--json` mantengono il dettaglio.
 
 Una copia giornaliera nuova compare con il nome definitivo solo dopo il
-controllo completo della copia stessa. La manutenzione controlla anche
-il database in uso. Se viene interrotta o manca la prova dei controlli,
+controllo completo. Per una copia grande su un disco meccanico separato,
+il monitor può rileggerla in ordine e provarne il ripristino sul disco
+del PC. Serve temporaneamente lo spazio di una copia in più. Il monitor
+controlla i dati ripristinati e li confronta byte per byte con la copia
+prima di eliminare il file temporaneo. Se manca spazio per iniziare la
+prova, esegue il controllo completo direttamente sulla copia.
+
+La manutenzione controlla anche il database in uso. Se viene interrotta
+o manca la prova dei controlli,
 il servizio segnala un errore e mantiene la data dell’ultimo successo.
 Gli avvisi su un inventario incompleto restano distinti. Le copie già
 presenti vanno valutate insieme alla ricevuta del giorno corrispondente.
