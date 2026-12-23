@@ -246,6 +246,7 @@ references:
 freshness:
   reviewed_commit: dcdbce09e07130865ab99ca231fca9ab849b2ea1
   watch_paths:
+  - .github/workflows
   - src
   - tests
   - systemd
@@ -273,6 +274,7 @@ change_verification:
 - paths:
   - src/*
   - tests/*
+  - .github/workflows/**
   - scripts/*
   - systemd/*
   - hooks/*
