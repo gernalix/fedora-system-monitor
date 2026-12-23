@@ -179,7 +179,9 @@ class NotificationTests(unittest.TestCase):
                 if isinstance(response, Exception):
                     raise response
                 return subprocess.CompletedProcess([], 0, response) if isinstance(response, bytes) else response
-            with (self.subTest(kind=type(response).__name__), patch.dict(os.environ, {}, clear=True),
+            # The isolated runner has no passwd entry to fall back to after clear=True.
+            with (self.subTest(kind=type(response).__name__),
+                  patch.dict(os.environ, {'HOME': '/tmp'}, clear=True),
                   patch.object(subprocess, 'run', side_effect=fake) as run, module.kuma_snapshot(),
                   patch.object(Path, 'read_text', side_effect=AssertionError("legacy read"))):
                 self.assertEqual(module._load_endpoints({}), {})
