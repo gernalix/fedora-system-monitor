@@ -229,7 +229,7 @@ references:
   megavault: ~/MegaVault/megavault.sqlite
   c2: Historical-only reference; no dispatch or lifecycle writes.
 freshness:
-  reviewed_commit: 009385925b179b80af419d3e98de55217205c9de
+  reviewed_commit: 0c5503bfeb11df4c721c4c2e97e0b3dae2b2e71f
   watch_paths:
   - .github/workflows
   - src
