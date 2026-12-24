@@ -1,8 +1,6 @@
 """CLI composition root for Fedora System Monitor."""
 from __future__ import annotations
 
-from fedora_system_monitor.capsules.operator_profile import OPERATOR_HOME
-
 import argparse
 import json
 import sys
@@ -11,7 +9,7 @@ from fedora_system_monitor.capsules.command import LockUnavailable
 from fedora_system_monitor.capsules.config import ConfigError, redact_text
 from fedora_system_monitor.capsules.database import StorageError
 from fedora_system_monitor.capsules.runtime.coordinator import (
-    PROJECT_CONFIG, SYSTEM_CONFIG, add_cli_subcommand, execute,
+    DEFAULT_CHROME_PROFILE, PROJECT_CONFIG, SYSTEM_CONFIG, add_cli_subcommand, execute,
 )
 def _default_config_path() -> Path:
     return SYSTEM_CONFIG if SYSTEM_CONFIG.exists() else PROJECT_CONFIG
@@ -84,7 +82,7 @@ def build_parser() -> argparse.ArgumentParser:
         subparsers.add_parser(name)
     kuma = subparsers.add_parser("kuma-configure")
     kuma.add_argument("--base-url", required=True)
-    kuma.add_argument("--chrome-profile", type=Path, default=(OPERATOR_HOME / ".var/app/com.google.Chrome/config/google-chrome"))
+    kuma.add_argument("--chrome-profile", type=Path, default=DEFAULT_CHROME_PROFILE)
     kuma.add_argument("--credentials", type=Path)
     kuma.add_argument("--service-unit", action="append", default=[], help="custom systemd service identity; repeatable, prefix user units with user:")
     kuma.add_argument("--prompt-history-freshness", action="store_true", help="provision the end-to-end ChatGPT export freshness monitor")

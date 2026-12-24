@@ -107,6 +107,7 @@ if SOURCE_ROOT.name == "src":
     SOURCE_ROOT = SOURCE_ROOT.parent
 SYSTEM_CONFIG = Path("/etc/fedora-system-monitor/config.toml")
 PROJECT_CONFIG = SOURCE_ROOT / "config/fedora-system-monitor.toml"
+DEFAULT_CHROME_PROFILE = OPERATOR_HOME / ".var/app/com.google.Chrome/config/google-chrome"
 MEGAVAULT_CLI = (OPERATOR_HOME / "MegaVault/megavault.py")
 MEGAVAULT_SERVICE_SNAPSHOT = Path("/run/fedora-system-monitor/megavault-systemd-snapshot.json")
 SERVICE_RESOURCE_ADVISORIES = frozenset(
