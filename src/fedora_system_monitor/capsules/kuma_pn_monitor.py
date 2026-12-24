@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from fedora_system_monitor.capsules.operator_profile import OPERATOR_HOME
+
 import argparse
 from contextlib import closing
 from datetime import datetime, timezone
@@ -17,9 +19,9 @@ import tempfile
 from urllib.parse import urlsplit
 from typing import Callable
 
-SSH_HELPER = Path("/home/daniele/projects/vm_oracle/scripts/oracle_ssh.sh")
-MEGAVAULT = Path("/home/daniele/MegaVault/megavault.py")
-REGISTRY = Path("/home/daniele/MegaVault/megavault.sqlite")
+SSH_HELPER = (OPERATOR_HOME / "projects/vm_oracle/scripts/oracle_ssh.sh")
+MEGAVAULT = (OPERATOR_HOME / "MegaVault/megavault.py")
+REGISTRY = (OPERATOR_HOME / "MegaVault/megavault.sqlite")
 STATE = Path.home() / ".local/state/fedora-system-monitor/kuma-pn-checkpoint.sqlite3"
 BATCH_SIZE = 500
 RECOVERY_GRACE_SECONDS = 600

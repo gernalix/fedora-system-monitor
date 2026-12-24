@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from fedora_system_monitor.capsules.operator_profile import OPERATOR_HOME
+
 import os
 import base64
 import subprocess
@@ -38,7 +40,7 @@ def _credentials_path(config: dict[str, Any]) -> Path:
     return Path(
         config.get("notifications", {}).get(
             "uptime_kuma_credentials",
-            "/home/daniele/.config/codex/secrets/fedora_system_monitor_uptime_kuma.toml",
+            str(OPERATOR_HOME / ".config/codex/secrets/fedora_system_monitor_uptime_kuma.toml"),
         )
     )
 
@@ -53,13 +55,13 @@ def _telegram_credentials_path(config: Mapping[str, Any]) -> Path:
         str(
             config.get("notifications", {}).get(
                 "telegram_credentials",
-                "/home/daniele/.config/codex/secrets/telegram.env",
+                str(OPERATOR_HOME / ".config/codex/secrets/telegram.env"),
             )
         )
     )
 
 
-_DEFAULT_KUMA_PATH = Path('/home/daniele/.config/codex/secrets/fedora_system_monitor_uptime_kuma.toml')
+_DEFAULT_KUMA_PATH = (OPERATOR_HOME / ".config/codex/secrets/fedora_system_monitor_uptime_kuma.toml")
 _KUMA_REFERENCE = 'FEDORA_SYSTEM_MONITOR_KUMA_ENV'
 _KUMA_FIELD = 'KUMA_TOML_BASE64'
 _KUMA_SNAPSHOT: ContextVar[dict[str, Any] | None] = ContextVar('kuma_snapshot', default=None)
@@ -221,7 +223,7 @@ def send_telegram_message(
     credentials_path = _telegram_credentials_path(config)
     # The historical shared file is no longer authoritative. Other explicitly
     # configured files and native systemd credentials retain their own provider.
-    use_vault = credentials_path == Path('/home/daniele/.config/codex/secrets/telegram.env')
+    use_vault = credentials_path == (OPERATOR_HOME / ".config/codex/secrets/telegram.env")
     try:
         if not use_vault and credentials_path.stat().st_mode & 0o077:
             return NotificationResult("telegram", category, False, False, "not configured")

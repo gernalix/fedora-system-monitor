@@ -91,7 +91,7 @@ class GraphicsIncidentTests(unittest.TestCase):
             }
             config = {
                 "monitor": {
-                    "operator_user": "daniele",
+                    "operator_user": "fixture",
                     "database_path": str(Path(temp) / "monitor.sqlite3"),
                 }
             }

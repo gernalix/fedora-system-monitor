@@ -9,6 +9,8 @@ the same incident identifier when it arrives shortly afterwards.
 
 from __future__ import annotations
 
+from fedora_system_monitor.capsules.operator_profile import OPERATOR_USER
+
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
@@ -441,7 +443,7 @@ def responsive_replacement_shell(operator: str, last_seen: str, details: Mapping
 
 def _forensic_payload(config: Mapping[str, object], event: Event) -> dict[str, Any]:
     monitor = config.get("monitor") if isinstance(config, Mapping) else {}
-    operator_user = str(monitor.get("operator_user") or "daniele") if isinstance(monitor, Mapping) else "daniele"
+    operator_user = str(monitor.get("operator_user") or OPERATOR_USER) if isinstance(monitor, Mapping) else OPERATOR_USER
     timestamp = str(event.get("timestamp_utc") or _now_utc().isoformat())
     try:
         event_time = datetime.fromisoformat(timestamp.replace("Z", "+00:00")).astimezone(timezone.utc)
@@ -590,7 +592,7 @@ def stream_compositor_watch(
     poll_interval: float = 2.0,
 ) -> int:
     monitor = config.get("monitor") if isinstance(config, Mapping) else {}
-    operator_user = str(monitor.get("operator_user") or "daniele") if isinstance(monitor, Mapping) else "daniele"
+    operator_user = str(monitor.get("operator_user") or OPERATOR_USER) if isinstance(monitor, Mapping) else OPERATOR_USER
     previous = _shell_pids(operator_user)
     matched = 0
     while not bool(getattr(stop_event, "is_set")()):

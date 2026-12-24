@@ -19,7 +19,7 @@ from fedora_system_monitor.capsules.reporting.process_history import report
 from fedora_system_monitor.app import main
 
 OPTIONS = dict(interval_seconds=60,max_scan_seconds=5,raw_hours=48,aggregate_days=90)
-BOOT = '12345678-1234-1234-1234-123456789abc'
+BOOT = '00000000-0000-4000-8000-000000000001'
 
 
 def proc(root,pid=42,*,start=100,ticks=100,reads=0,writes=0,name='prompt-history-sync',unit='prompt-history-sync.service'):
@@ -98,7 +98,7 @@ class ProcessHistoryTests(unittest.TestCase):
         self.assertIsNone(r['cpu_percent']);self.assertIsNone(r['read_delta'])
         self.advance();proc(self.root,start=200);r=self.scan()['rows'][0]
         self.assertIsNone(r['cpu_percent'])
-        self.advance();(self.root/'sys/kernel/random/boot_id').write_text('22345678-1234-1234-1234-123456789abc')
+        self.advance();(self.root/'sys/kernel/random/boot_id').write_text('00000000-0000-4000-8000-000000000002')
         r=self.scan()['rows'][0];self.assertIsNone(r['cpu_percent'])
         self.advance();(p/'stat').unlink();snap=self.scan()
         self.assertEqual(snap['rows'],[]);self.assertEqual(snap['unreadable'],1)

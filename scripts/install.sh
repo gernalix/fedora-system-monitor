@@ -10,31 +10,81 @@ LIB_PARENT=/usr/local/libexec
 LIB=$LIB_PARENT/fedora-system-monitor
 ETC=/etc/fedora-system-monitor
 STATE=/var/lib/fedora-system-monitor
-KUMA_CREDENTIALS=/home/daniele/.config/codex/secrets/fedora_system_monitor_uptime_kuma.toml
-STAMP=$(date -u +%Y%m%dT%H%M%SZ)
+STAMP=$(date -u +%Y%m%dT%H%M%S%NZ)
+CALLER="${SUDO_USER:-}"
+if [[ $# -eq 2 && ${1:-} == --operator ]]; then
+    CALLER=$2
+elif [[ $# -ne 0 ]]; then
+    printf 'Usage: %s [--operator USER]\n' "$0" >&2
+    exit 2
+fi
+[[ ! -L "$ETC" && ! -L "$STATE" && ! -L "$LIB" ]] || exit 1
+RENDERED=$(mktemp -d /run/fedora-system-monitor-install.XXXXXXXX)
+STAGE=
+cleanup() {
+    [[ -z ${STAGE:-} ]] || rm -rf -- "$STAGE"
+    rm -rf -- "$RENDERED"
+}
+trap cleanup EXIT
+/usr/bin/python3 -IB "$ROOT/scripts/render_installation.py" "$ETC/config.toml" "$RENDERED" "$CALLER"
+OPERATOR=$(<"$RENDERED/operator")
+READER_GROUP=$(<"$RENDERED/group")
+OPERATOR_HOME=$(<"$RENDERED/home")
 
 install -d -m 0755 "$LIB_PARENT"
-install -d -m 0750 -o root -g daniele "$ETC" "$STATE" "$STATE/backups" "$STATE/install-backups" "$STATE/incidents"
-install -d -m 0750 -o daniele -g daniele /home/daniele/projects/fedora-context-data
+install -d -m 0750 -o root -g "$READER_GROUP" "$ETC" "$STATE" "$STATE/backups" "$STATE/install-backups" "$STATE/incidents"
 
+# Only the operator may create the writable private projection. Do not follow
+# links in an operator home as root, even when upgrading an existing deployment.
+runuser -u "$OPERATOR" -- /usr/bin/python3 -IB - "$OPERATOR_HOME" <<'PYDIR'
+from pathlib import Path
+import os, stat, sys
+home = Path(sys.argv[1])
+os.umask(0o077)
+context = home / ".local/share/fedora-system-monitor/context"
+for item in (*reversed(context.parents), context):
+    if (item.is_symlink() or os.path.lexists(item / ".git")
+            or ((item / "HEAD").is_file() and (item / "objects").is_dir())):
+        raise SystemExit("Unsafe context directory")
+    if item == home or home in item.parents:
+        item.mkdir(mode=0o700, exist_ok=True)
+        info = item.lstat()
+        if info.st_uid != os.getuid() or info.st_mode & 0o022:
+            raise SystemExit("Unsafe directory owner or permissions")
+        if item in (context, context.parent) and stat.S_IMODE(info.st_mode) != 0o700:
+            raise SystemExit("A private directory with mode 0700 is required")
+PYDIR
+
+[[ ! -L "$STATE/monitor.sqlite3" ]] || exit 1
 if [[ -f "$STATE/monitor.sqlite3" ]]; then
-    DB_SOURCE="$STATE/monitor.sqlite3" DB_TARGET="$STATE/install-backups/monitor-$STAMP.sqlite3" /usr/bin/python3 - <<'PY'
+    DB_SOURCE="$STATE/monitor.sqlite3" DB_TARGET="$STATE/install-backups/monitor-$STAMP.sqlite3" /usr/bin/python3 -IB - <<'PY'
 import os
 import sqlite3
 
-source = sqlite3.connect(os.environ["DB_SOURCE"])
-target = sqlite3.connect(os.environ["DB_TARGET"])
-with target:
+from contextlib import closing
+from pathlib import Path
+import stat
+
+src, dst = Path(os.environ["DB_SOURCE"]), Path(os.environ["DB_TARGET"])
+info = src.lstat()
+if not stat.S_ISREG(info.st_mode) or info.st_uid or info.st_nlink != 1:
+    raise SystemExit("Unsafe monitor database")
+dst.touch(mode=0o600, exist_ok=False)
+with closing(sqlite3.connect(src.as_uri() + "?mode=ro", uri=True, timeout=30)) as source, \
+        closing(sqlite3.connect(dst)) as target:
     source.backup(target)
-source.close()
-target.close()
+with closing(sqlite3.connect(dst.as_uri() + "?mode=ro", uri=True)) as check:
+    if check.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
+        raise SystemExit("Monitor backup failed integrity check")
+    if check.execute("PRAGMA foreign_key_check").fetchone():
+        raise SystemExit("Monitor backup failed foreign key check")
 PY
     chmod 0640 "$STATE/install-backups/monitor-$STAMP.sqlite3"
-    chown root:daniele "$STATE/install-backups/monitor-$STAMP.sqlite3"
+    chown root:"$READER_GROUP" "$STATE/install-backups/monitor-$STAMP.sqlite3"
 fi
 
 if [[ -f "$ETC/config.toml" ]]; then
-    install -m 0640 -o root -g daniele "$ETC/config.toml" "$STATE/install-backups/config-$STAMP.toml"
+    install -m 0640 -o root -g "$READER_GROUP" "$ETC/config.toml" "$STATE/install-backups/config-$STAMP.toml"
 fi
 
 if find "$ROOT/src/fedora_system_monitor" -type l -print -quit | grep -q .; then
@@ -43,8 +93,6 @@ if find "$ROOT/src/fedora_system_monitor" -type l -print -quit | grep -q .; then
 fi
 
 STAGE=$(mktemp -d "$LIB_PARENT/.fedora-system-monitor.XXXXXX")
-cleanup() { [[ -z ${STAGE:-} ]] || rm -rf "$STAGE"; }
-trap cleanup EXIT
 install -d -m 0755 "$STAGE/fedora_system_monitor"
 while IFS= read -r -d '' source; do
     relative=${source#"$ROOT/src/fedora_system_monitor/"}
@@ -77,6 +125,10 @@ if find "$STAGE" \( ! -user root -o -perm /022 \) -print -quit | grep -q .; then
     printf 'Unsafe ownership or mode in staged runtime.\n' >&2
     exit 1
 fi
+# Existing local TOML and monitor history remain in place. Migrate just the
+# non-secret backup assignment from a previous root-owned runtime, if present.
+/usr/bin/python3 -IB "$ROOT/src/fedora_system_monitor/capsules/device_settings.py" \
+    --import-previous "$LIB/fedora_system_monitor/capsules/event_jobs.py"
 OLD="$LIB_PARENT/.fedora-system-monitor.old-$STAMP"
 if [[ -e "$LIB" ]]; then
     mv "$LIB" "$OLD"
@@ -99,23 +151,17 @@ p.write_text(json.dumps(value)+'\n');os.chmod(p,0o644)
 PYHOST
 
 if [[ ! -f "$ETC/config.toml" ]]; then
-    install -m 0640 -o root -g daniele "$ROOT/config/fedora-system-monitor.toml" "$ETC/config.toml"
+    install -m 0640 -o root -g "$READER_GROUP" "$RENDERED/config.toml" "$ETC/config.toml"
 fi
 install -m 0644 "$ROOT/config/fedora-system-monitor.toml" "$ETC/config.toml.distribution"
 /usr/bin/python3 "$ROOT/tools/reconcile_smartd.py" \
     --backup-dir "$STATE/install-backups"
 install -d -m 0755 /etc/systemd/coredump.conf.d
 install -m 0644 "$ROOT/config/60-fedora-system-monitor-coredump.conf" /etc/systemd/coredump.conf.d/60-fedora-system-monitor.conf
-if [[ -e "$KUMA_CREDENTIALS" ]]; then
-    [[ -f "$KUMA_CREDENTIALS" && $(stat -c '%U:%G:%a' "$KUMA_CREDENTIALS") == daniele:daniele:600 ]] || {
-        printf 'Canonical Kuma credentials must be a daniele:daniele mode 0600 file: %s\n' "$KUMA_CREDENTIALS" >&2
-        exit 1
-    }
-else
-    printf 'Kuma push credentials are not configured; no placeholder secret file was created.\n' >&2
-fi
+# The default credential providers use 1Password at runtime. Installation
+# never accesses the operator's secret files or the credential reader.
 
-install -m 0644 "$ROOT/systemd/"*.service "$ROOT/systemd/"*.timer "$ROOT/systemd/"*.path /etc/systemd/system/
+install -m 0644 "$RENDERED/systemd/"*.service "$RENDERED/systemd/"*.timer "$RENDERED/systemd/"*.path /etc/systemd/system/
 install -d -m 0755 /etc/systemd/system/fedora-system-monitor-collect@daily.service.d
 install -m 0644 "$ROOT/systemd/fedora-system-monitor-collect@daily.service.d/10-nvme-capability.conf" /etc/systemd/system/fedora-system-monitor-collect@daily.service.d/
 install -d -m 0755 /etc/systemd/system/fedora-system-monitor-collect@hourly.service.d
@@ -133,7 +179,7 @@ systemd-analyze verify /etc/systemd/system/fedora-system-monitor-*.service /etc/
 
 /usr/local/bin/fedora-system-monitor config-check
 /usr/local/bin/fedora-system-monitor db-check
-chown root:daniele "$STATE"/monitor.sqlite3*
+chown root:"$READER_GROUP" "$STATE"/monitor.sqlite3*
 chmod 0640 "$STATE"/monitor.sqlite3*
 /usr/local/bin/fedora-system-monitor backfill --since-hours 168
 

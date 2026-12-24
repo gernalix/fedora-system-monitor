@@ -1,24 +1,23 @@
 [Unit]
-Description=Build and publish Fedora + ActivityWatch context index
-Documentation=file:/home/daniele/projects/fedora-system-monitor/docs/human/context-index.md
-After=local-fs.target network-online.target
-Wants=network-online.target
+Description=Build a private Fedora and ActivityWatch context index
+Documentation=file:@OPERATOR_HOME@/projects/fedora-system-monitor/docs/human/context-index.md
+After=local-fs.target
 ConditionPathExists=/var/lib/fedora-system-monitor/monitor.sqlite3
-ConditionPathExists=/home/daniele/projects/activity-watch-data/metadata/buckets.json
+ConditionPathExists=@OPERATOR_HOME@/.local/share/activity-watch-data/current/metadata/buckets.json
 
 [Service]
 Type=oneshot
-User=daniele
-Group=daniele
-Environment=HOME=/home/daniele
-ExecStart=/usr/local/bin/fedora-system-monitor context sync
+User=@OPERATOR@
+Group=@GROUP@
+Environment=HOME=@OPERATOR_HOME@
+ExecStart=/usr/local/bin/fedora-system-monitor context sync --no-push
 TimeoutStartSec=20min
 Nice=10
 IOSchedulingClass=idle
 IOSchedulingPriority=7
 CPUWeight=20
 IOWeight=20
-UMask=0027
+UMask=0077
 NoNewPrivileges=yes
 PrivateTmp=yes
 ProtectSystem=strict
@@ -35,6 +34,7 @@ RestrictRealtime=yes
 LockPersonality=yes
 MemoryDenyWriteExecute=yes
 SystemCallArchitectures=native
-RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
-ReadOnlyPaths=-/home/daniele/projects/activity-watch-data -/var/lib/fedora-system-monitor
-ReadWritePaths=-/home/daniele/projects/fedora-context-data
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+ReadOnlyPaths=-@OPERATOR_HOME@/.local/share/activity-watch-data/current -/var/lib/fedora-system-monitor
+ReadWritePaths=@OPERATOR_HOME@/.local/share/fedora-system-monitor/context

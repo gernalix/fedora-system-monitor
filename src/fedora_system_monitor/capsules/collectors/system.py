@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from fedora_system_monitor.capsules.operator_profile import OPERATOR_HOME
+
 from collections.abc import Iterable, Mapping
 import json
 import math
@@ -613,7 +615,7 @@ def collect_directory_sizes(scope: str, config: Mapping[str, Any], db: object) -
     del db
     cadence = CADENCE_SECONDS[scope]
     result = CollectionResult(scope)
-    paths = config_value(config, ("inventory", "directory_size_paths"), default=["/var", "/home/daniele/MegaVault", "/home/daniele/Downloads"])
+    paths = config_value(config, ("inventory", "directory_size_paths"), default=["/var", str(OPERATOR_HOME / "MegaVault"), str(OPERATOR_HOME / "Downloads")])
     if not isinstance(paths, list):
         return result
     timeout = max(30.0, _float(config_value(config, ("monitor", "command_timeout_seconds"), ("general", "command_timeout_seconds"), default=12), 12) * 5)

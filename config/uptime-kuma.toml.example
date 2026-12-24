@@ -1,4 +1,4 @@
-# Copy only to /home/daniele/.config/codex/secrets/fedora_system_monitor_uptime_kuma.toml with mode 0600.
+# Synthetic format only. Supply real destinations through the 1Password reader.
 # Values stay blank until push monitors are created in Uptime Kuma.
 [push]
 system = ""

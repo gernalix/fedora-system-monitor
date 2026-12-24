@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from fedora_system_monitor.capsules.operator_profile import OPERATOR_HOME
+
 import tempfile
 import tomllib
 import unittest
@@ -68,7 +70,7 @@ class KumaAdminTests(unittest.TestCase):
             descriptor = runtime_descriptor()
         self.assertEqual(
             descriptor["ssh_helper"],
-            "/home/daniele/projects/vm_oracle/scripts/oracle_ssh.sh",
+            str(OPERATOR_HOME / "projects/vm_oracle/scripts/oracle_ssh.sh"),
         )
         self.assertEqual(descriptor["instance"], "uptime-kuma")
         self.assertEqual(descriptor["status"], "running")

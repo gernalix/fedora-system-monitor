@@ -88,7 +88,7 @@ class JournalClassificationTests(unittest.TestCase):
                 "_SYSTEMD_UNIT": "udisks2.service",
                 "_COMM": "udisksd",
                 "MESSAGE": (
-                    "Cleaning up mount point /run/media/daniele/09FA16D309FA16D3 "
+                    "Cleaning up mount point /run/media/fixture/ABCD0123456789EF "
                     "(device 8:3 no longer exists)"
                 ),
             }
@@ -105,7 +105,7 @@ class JournalClassificationTests(unittest.TestCase):
                 "MESSAGE_ID": "fc2e22bc6ee647b6b90729ab34a250b1",
                 "SYSLOG_IDENTIFIER": "systemd-coredump",
                 "_SYSTEMD_UNIT": "systemd-coredump@42-1000-0.service",
-                "COREDUMP_EXE": "/home/daniele/bin/example",
+                "COREDUMP_EXE": "/srv/fixture/bin/example",
                 "COREDUMP_SIGNAL_NAME": "SIGSEGV",
                 "COREDUMP_UNIT": "example.service",
                 "COREDUMP_UID": "1000",
@@ -128,7 +128,7 @@ class JournalClassificationTests(unittest.TestCase):
         rendered = json.dumps(event)
         self.assertNotIn("password", rendered)
         self.assertNotIn("stack trace", rendered)
-        self.assertNotIn("/home/daniele", rendered)
+        self.assertNotIn("/srv/fixture", rendered)
         self.assertIsNone(
             classify_journal(
                 {
@@ -162,7 +162,7 @@ class JournalClassificationTests(unittest.TestCase):
             {
                 "_SYSTEMD_UNIT": "udisks2.service",
                 "MESSAGE": (
-                    "Error mounting /dev/sdb1 at /run/media/daniele/External Drive: "
+                    "Error mounting /dev/sdb1 at /run/media/fixture/External Drive: "
                     "unknown filesystem type"
                 ),
             }
@@ -170,7 +170,7 @@ class JournalClassificationTests(unittest.TestCase):
         self.assertIsNotNone(event)
         assert event is not None
         self.assertEqual(event["name"], "device_mount_failed")
-        self.assertEqual(event["details"]["mount_point"], "/run/media/daniele/External Drive")
+        self.assertEqual(event["details"]["mount_point"], "/run/media/fixture/External Drive")
 
     def test_networkmanager_offline_and_vpn_final_states(self) -> None:
         offline = classify_journal(
@@ -386,7 +386,7 @@ class StreamTests(unittest.TestCase):
                     '   string "ActiveProfile"\n',
                     '   variant       string "power-saver"\n',
                 ],
-                caller={"sender": ":1.15", "pid": 1234, "uid": 1000, "user": "daniele", "process": "gnome-control-c"},
+                caller={"sender": ":1.15", "pid": 1234, "uid": 1000, "user": "fixture", "process": "gnome-control-c"},
             )
 
         self.assertIsNotNone(event)

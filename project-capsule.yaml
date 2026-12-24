@@ -14,7 +14,7 @@ scope:
   - Optional execution capture and resource-rescue actions require explicit user consent;
     source verification neither captures host processes nor closes apps or tabs.
 repository:
-  canonical_workdir: /home/daniele/projects/fedora-system-monitor
+  canonical_workdir: ~/projects/fedora-system-monitor
   branch_policy: Canonical repository follows origin/main; make changes in isolated
     repo-task worktrees and integrate through the guarded single-writer lane.
 architecture:
@@ -88,7 +88,7 @@ runtime:
   - fedora-system-monitor-hourly.timer (source definition; installed state not asserted)
   - fedora-system-monitor-daily.timer (source definition; installed state not asserted)
   - fedora-system-monitor-weekly.timer (source definition; installed state not asserted)
-  - fedora-system-monitor-context-index.timer (source definition; installed state not asserted)
+  - fedora-system-monitor-context.timer (source definition; installed state not asserted)
   - telegram-read-receipt-watch.timer (opt-in source definition)
   containers: []
 devices:
@@ -142,9 +142,6 @@ commands:
     - --ro-bind
     - .
     - /tmp/work
-    - --ro-bind
-    - /home/daniele/.local/lib/python3.14/site-packages
-    - /home/daniele/.local/lib/python3.14/site-packages
     - --chdir
     - /tmp/work
     - --clearenv
@@ -156,7 +153,7 @@ commands:
     - /tmp
     - --setenv
     - PYTHONPATH
-    - /tmp/work:/tmp/work/src:/home/daniele/.local/lib/python3.14/site-packages
+    - /tmp/work:/tmp/work/src
     - --setenv
     - PYTHONDONTWRITEBYTECODE
     - '1'
@@ -188,22 +185,10 @@ commands:
       See AGENTS.md and docs/ai/OPERATIONS.md.
   verify:
     fast:
-      argv:
-      - python3
-      - /home/daniele/projects/codex-roadmap/tools/project_capsule.py
-      - --repo
-      - .
-      - --mode
-      - FAST
+      argv: [bash, -ec, 'exec python3 -B "$HOME/.local/share/codex-roadmap/source/tools/project_capsule.py" --repo . --mode FAST']
       cwd: .
     full:
-      argv:
-      - python3
-      - /home/daniele/projects/codex-roadmap/tools/project_capsule.py
-      - --repo
-      - .
-      - --mode
-      - FULL
+      argv: [bash, -ec, 'exec python3 -B "$HOME/.local/share/codex-roadmap/source/tools/project_capsule.py" --repo . --mode FULL']
       cwd: .
 safety:
   invariants:
@@ -241,7 +226,7 @@ acceptance:
 - Record any real-runtime read-only verification separately from isolated regression
   tests, with actual observed evidence and no production side effects.
 references:
-  megavault: /home/daniele/MegaVault/megavault.sqlite
+  megavault: ~/MegaVault/megavault.sqlite
   c2: Historical-only reference; no dispatch or lifecycle writes.
 freshness:
   reviewed_commit: 009385925b179b80af419d3e98de55217205c9de

@@ -9,6 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from fedora_system_monitor.capsules.context_index import (
+    ContextIndexError,
     build_context_window,
     build_incident_bundle,
     latest_incident,
@@ -25,6 +26,10 @@ class ContextIndexTests(unittest.TestCase):
         self.out = self.root / "fedora-context-data"
         self._make_database()
         self._make_activitywatch()
+        self.db.chmod(0o600)
+        self.aw.chmod(0o700)
+        for item in self.aw.rglob("*"):
+            item.chmod(0o700 if item.is_dir() else 0o600)
 
     def tearDown(self) -> None:
         self.temp.cleanup()
@@ -241,6 +246,84 @@ class ContextIndexTests(unittest.TestCase):
         with patch("fedora_system_monitor.capsules.context_index._now", return_value=fake_now):
             sync_context_index(self.db, self.aw, self.out, since_minutes=5, publish_git=False)
         self.assertNotIn("https://", timeline.read_text(encoding="utf-8"))
+
+
+    def test_refuse_all_publication_including_legacy_options(self) -> None:
+        with patch("subprocess.run", side_effect=AssertionError("unexpected process")):
+            with self.assertRaises(ContextIndexError):
+                sync_context_index(self.db, self.aw, self.out, publish_git=True, git_remote="demo")
+        self.assertFalse(self.out.exists())
+
+    def test_private_modes_and_resumable_legacy_options(self) -> None:
+        result = sync_context_index(self.db, self.aw, self.out, git_remote="unused")
+        self.assertFalse(result["git_published"])
+        self.assertFalse(result["git_changed"])
+        self.assertNotIn(str(self.root), json.dumps(result))
+        for item in (self.out, *self.out.rglob("*")):
+            self.assertEqual(item.stat().st_mode & 0o777, 0o700 if item.is_dir() else 0o600)
+        (self.out / "metadata").chmod(0o750)
+        sync_context_index(self.db, self.aw, self.out)
+        self.assertEqual((self.out / "metadata").stat().st_mode & 0o777, 0o700)
+
+    def test_git_ancestors_bare_repositories_and_overlaps(self) -> None:
+        repo = self.root / "code"
+        repo.mkdir()
+        (repo / ".git").write_text("gitdir: other")
+        bare = self.root / "bare"
+        (bare / "objects").mkdir(parents=True)
+        (bare / "HEAD").write_text("ref: refs/heads/main")
+        for path in (repo / "private", bare / "data", self.aw, self.aw / "new", self.root):
+            with self.subTest(path=path.name), self.assertRaises(ContextIndexError):
+                sync_context_index(self.db, self.aw, path)
+        (self.aw / ".git").mkdir()
+        with self.assertRaises(ContextIndexError):
+            sync_context_index(self.db, self.aw, self.out)
+        self.assertFalse(self.out.exists())
+
+    def test_symlinks_hardlinks_and_unsafe_input_modes_are_rejected(self) -> None:
+        self.out.mkdir(mode=0o700)
+        link = self.out / "metadata"
+        link.symlink_to(self.aw, target_is_directory=True)
+        with self.assertRaises(ContextIndexError):
+            sync_context_index(self.db, self.aw, self.out)
+        self.assertFalse((self.aw / "last-sync.json").exists())
+        link.unlink()
+        meta = self.aw / "metadata" / "buckets.json"
+        linked = self.root / "linked"
+        linked.hardlink_to(meta)
+        with self.assertRaises(ContextIndexError):
+            sync_context_index(self.db, self.aw, self.out)
+        linked.unlink()
+        meta.chmod(0o644)
+        with self.assertRaises(ContextIndexError):
+            sync_context_index(self.db, self.aw, self.out)
+        meta.rename(linked)
+        meta.symlink_to(linked)
+        with self.assertRaises(ContextIndexError):
+            sync_context_index(self.db, self.aw, self.out)
+
+    def test_bucket_and_incident_keys_cannot_escape(self) -> None:
+        meta = self.aw / "metadata" / "buckets.json"
+        document = json.loads(meta.read_text())
+        for unsafe in ("..", "/tmp", "a/b", ".git"):
+            with self.subTest(key=unsafe):
+                next(iter(document["buckets"].values()))["storage_key"] = unsafe
+                meta.write_text(json.dumps(document))
+                with self.assertRaises(ContextIndexError):
+                    sync_context_index(self.db, self.aw, self.out)
+        with patch("fedora_system_monitor.capsules.context_index.activity_records", return_value=[]), \
+                patch("fedora_system_monitor.capsules.context_index._incident_ids_in_records",
+                      return_value=["../outside"]), self.assertRaises(ContextIndexError):
+            sync_context_index(self.db, self.aw, self.out)
+        self.assertFalse((self.out / "outside.json").exists())
+
+    def test_uncheckpointed_monitor_rows_are_visible(self) -> None:
+        from contextlib import closing
+        with closing(sqlite3.connect(self.db)) as writer:
+            self.assertEqual(writer.execute("PRAGMA journal_mode=WAL").fetchone()[0], "wal")
+            writer.execute("UPDATE events SET details_json = ?", ('{"incident_id":"gfx-synthetic","incident_type":"desktop_compositor_failure"}',))
+            writer.commit()
+            self.assertEqual(latest_incident(self.db, incident_type="graphics")["incident_id"], "gfx-synthetic")
 
 
 if __name__ == "__main__":

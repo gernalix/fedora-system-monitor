@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from fedora_system_monitor.capsules.operator_profile import OPERATOR_HOME
+
 import json
 import sqlite3
 from datetime import datetime, timedelta, timezone
@@ -13,8 +15,8 @@ from fedora_system_monitor.capsules.kuma_admin import KumaMonitorSpec
 
 ENDPOINT_KEY = "prompt_history_chatgpt_freshness"
 SYNC_SERVICE_ID = "user:prompt-history-sync.service"
-DEFAULT_EXPORT_PARENT = Path("/home/daniele/Documents/ChatGPT")
-DEFAULT_WAREHOUSE = Path("/home/daniele/.local/share/prompt-history/prompt_history.sqlite")
+DEFAULT_EXPORT_PARENT = (OPERATOR_HOME / "Documents/ChatGPT")
+DEFAULT_WAREHOUSE = (OPERATOR_HOME / ".local/share/prompt-history/prompt_history.sqlite")
 PROOF_MAX_AGE_SECONDS = 2400
 MONITOR_SPEC = KumaMonitorSpec(
     ENDPOINT_KEY,

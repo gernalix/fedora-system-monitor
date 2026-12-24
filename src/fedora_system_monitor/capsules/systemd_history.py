@@ -7,6 +7,8 @@ fields, and persists idempotent entries and logical executions.
 
 from __future__ import annotations
 
+from fedora_system_monitor.capsules.operator_profile import OPERATOR_HOME
+
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import hashlib
@@ -26,7 +28,7 @@ from .database import Database
 PACKAGE_ROOT = Path(__file__).resolve().parents[2]
 SOURCE_ROOT = PACKAGE_ROOT.parent if PACKAGE_ROOT.name == "src" else PACKAGE_ROOT
 DEFAULT_COLLECTOR = SOURCE_ROOT / "scripts/systemd-journal-collector.sh"
-DEFAULT_REGISTRY = Path("/home/daniele/MegaVault/megavault.sqlite")
+DEFAULT_REGISTRY = (OPERATOR_HOME / "MegaVault/megavault.sqlite")
 DEFAULT_FALLBACK_SINCE = "7 days ago"
 _TERMINAL_SUCCESS = ("deactivated successfully", "finished successfully", "succeeded", "stopped ")
 _TERMINAL_FAILURE = ("failed", "failure", "core dumped", "killed process", "exit-code")

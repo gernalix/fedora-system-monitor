@@ -54,7 +54,7 @@ BACKUP.method=SQLite online backup API followed by integrity_check
 BACKUP.path=/var/lib/fedora-system-monitor/backups
 EXPORT.formats=JSON,CSV,text
 EXPORT.bound=default and maximum row limits prevent accidental bulk personal export
-DERIVED.context_index=Git-friendly correlated view; canonical sources remain monitor.sqlite3 and activity-watch-data
+DERIVED.context_index=Private projection of monitor.sqlite3 and the current ActivityWatch archive, local only.
 DERIVED.context_window_schema=fedora-system-monitor.context-window.v1
 DERIVED.incident_bundle_schema=fedora-system-monitor.incident-bundle.v1
 DERIVED.context_layout=metadata/,timeline/YYYY/MM/YYYY-MM-DD.jsonl,incidents/<incident-id>.json,summaries/YYYY-MM-DD.json
@@ -78,3 +78,7 @@ with verified online pre-v6 backup and SQLite/FK checks. See
 Version 7 adds indexes for current service-health lookup. Version 8 adds the
 private GNOME desktop notification history through the database migration;
 keep notification content out of receipts and fixtures containing real data.
+
+PRIVATE.backup_device=/var/lib/fedora-system-monitor/private/private-settings.sqlite
+PRIVATE.backup_schema=devices(purpose,filesystem_uuid) binds the optional restic probe to its volume. Root only, directory 0700 and file 0600.
+PRIVATE.credentials=The 1Password reader remains separate from the device assignment.

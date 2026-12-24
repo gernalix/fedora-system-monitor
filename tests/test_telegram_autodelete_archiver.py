@@ -520,7 +520,7 @@ class TelegramAutodeleteArchiveTests(unittest.IsolatedAsyncioTestCase):
             "",
             when=now,
             sender_id=58037506,
-            sender_name="Daniele",
+            sender_name="Fixture",
             action=MessageActionPhoneCall(),
             out=True,
         )
@@ -529,19 +529,19 @@ class TelegramAutodeleteArchiveTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(result["inserted"], 1)
         raw = self.row(61)
-        self.assertEqual(raw["sender_name"], "Daniele")
+        self.assertEqual(raw["sender_name"], "Fixture")
         self.assertEqual(raw["action_type"], "MessageActionPhoneCall")
         self.assertEqual(raw["action_text"], "Chiamata annullata")
         self.assertIn("PhoneCallDiscardReasonMissed", raw["action_json"])
 
         cursor = self.conn.execute(
-            "SELECT * FROM messages_human WHERE mittente='Daniele'"
+            "SELECT * FROM messages_human WHERE mittente='Fixture'"
         )
         columns = [item[0] for item in cursor.description]
         self.assertEqual(columns, ["quando", "mittente", "messaggio", "media", "stato"])
         human = cursor.fetchone()
         self.assertTrue(human["quando"].startswith("oggi "))
-        self.assertEqual(human["mittente"], "Daniele")
+        self.assertEqual(human["mittente"], "Fixture")
         self.assertEqual(human["messaggio"], "Chiamata annullata")
 
         legacy = Message(62, "legacy sender fallback", when=now, sender_id=58037506)
@@ -558,7 +558,7 @@ class TelegramAutodeleteArchiveTests(unittest.IsolatedAsyncioTestCase):
         legacy_human = self.conn.execute(
             "SELECT * FROM messages_human WHERE messaggio='legacy sender fallback'"
         ).fetchone()
-        self.assertEqual(legacy_human["mittente"], "Daniele")
+        self.assertEqual(legacy_human["mittente"], "Fixture")
 
     def test_relationship_events_are_deduped_and_interleaved(self):
         recent = {

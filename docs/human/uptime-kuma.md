@@ -59,7 +59,7 @@ fedora-system-monitor kuma-runtime --json
 ```
 
 Il descriptor restituisce:
-- helper SSH canonico: `/home/daniele/projects/vm_oracle/scripts/oracle_ssh.sh`;
+- helper SSH canonico: `~/projects/vm_oracle/scripts/oracle_ssh.sh`;
 - directory Docker Compose: `/opt/uptime-kuma`;
 - DB live: `/opt/uptime-kuma/data/kuma.db`;
 - template backup: `/opt/uptime-kuma/data/kuma.db.backup-<UTC_TIMESTAMP>`.
@@ -74,7 +74,7 @@ inserire token nelle unità:
 
 ```bash
 sudo fedora-system-monitor kuma-configure \
-  --base-url https://kuma.danielegalati.com \
+  --base-url https://kuma.example.invalid \
   --service-unit example.service \
   --service-unit user:example-user.service \
   --prompt-history-freshness
@@ -110,10 +110,9 @@ ripetuti restano nello stesso incidente; solo un heartbeat UP chiude l'outage,
 dopo il quale un nuovo DOWN apre una nuova voce. PENDING non chiude un outage
 ancora attivo. Il timer utente controlla i nuovi heartbeat ogni 30 secondi.
 
-L'endpoint corrente è `https://kuma.danielegalati.com`. Cloudflare Tunnel porta
-il traffico al reverse proxy Caddy sulla VM Oracle; Kuma e il precedente proxy
-Nginx restano esposti solo su loopback. HTTP pubblico viene reindirizzato a
-HTTPS e la porta pubblica `3001` è chiusa.
+Usa il nome host presente nella configurazione privata. Mantieni il servizio
+interno su loopback e controlla separatamente le regole del reverse proxy.
+Non riportare l’indirizzo dell’installazione nei log o negli esempi.
 
 ## Control plane unico cross-repository
 

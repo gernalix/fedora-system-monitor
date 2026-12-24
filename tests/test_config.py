@@ -1,3 +1,4 @@
+from fedora_system_monitor.capsules.operator_profile import OPERATOR_HOME
 from copy import deepcopy
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -35,11 +36,11 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(validate_config(first), [])
         self.assertEqual(
             first["notifications"]["telegram_credentials"],
-            "/home/daniele/.config/codex/secrets/telegram.env",
+            str(OPERATOR_HOME / ".config/codex/secrets/telegram.env"),
         )
         self.assertEqual(
             first["notifications"]["uptime_kuma_credentials"],
-            "/home/daniele/.config/codex/secrets/fedora_system_monitor_uptime_kuma.toml",
+            str(OPERATOR_HOME / ".config/codex/secrets/fedora_system_monitor_uptime_kuma.toml"),
         )
         self.assertEqual(first["notifications"]["inverted_categories"], [])
         expected_services = list(DEFAULT_CONFIG["services"]["secondary"])
@@ -99,7 +100,7 @@ secondary = ["sshd.service"]
             config_path = Path(directory) / "fsm.toml"
             config_path.write_text(
                 '[services.health_reports."user:grindr-snapshot-health.service"]\n'
-                'path = "/home/daniele/.local/state/grindr-favorites-monitor/snapshot-alert.json"\n'
+                'path = "/srv/demo/snapshot-alert.json"\n'
                 'label = "Snapshot Grindr"\n',
                 encoding="utf-8",
             )
@@ -140,7 +141,7 @@ secondary = ["sshd.service"]
     def test_uuid_capacity_override_validation(self) -> None:
         config = deepcopy(DEFAULT_CONFIG)
         config["storage"]["capacity_overrides"] = [{
-            "filesystem_uuid": "22E02106E020E1B1",
+            "filesystem_uuid": "ABCD0123456789EF",
             "warning_free_gib": 20,
             "critical_free_gib": 10,
             "emergency_free_gib": 5,
@@ -172,13 +173,13 @@ secondary = ["sshd.service"]
         text = (
             "https://localhost/api/push/very-secret-token?status=up "
             "token=abc123 Authorization: Bearer xyz987 "
-            "device=123e4567-e89b-12d3-a456-426614174000"
+            "device=00000000-0000-4000-8000-000000000001"
         )
         redacted = redact_text(text)
         self.assertNotIn("very-secret-token", redacted)
         self.assertNotIn("abc123", redacted)
         self.assertNotIn("xyz987", redacted)
-        self.assertIn("123e4567-e89b-12d3-a456-426614174000", redacted)
+        self.assertIn("00000000-0000-4000-8000-000000000001", redacted)
         self.assertGreaterEqual(redacted.count("[REDACTED]"), 3)
 
 

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from fedora_system_monitor.capsules.operator_profile import OPERATOR_HOME
+
 from collections.abc import Mapping
 from datetime import datetime, timezone
 import json
@@ -590,7 +592,7 @@ def discover_services(config: Mapping[str, Any]) -> list[str]:
                     unit_text = unit_path.read_text(encoding="utf-8", errors="replace")[:65536]
                 except OSError:
                     continue
-                if "@." not in unit_path.name and "/home/daniele/MegaVault" in unit_text and unit_path.name in installed:
+                if "@." not in unit_path.name and str(OPERATOR_HOME / "MegaVault") in unit_text and unit_path.name in installed:
                     candidates.add(unit_path.name)
     return sorted(candidates - set(config_value(config, ("services", "retired"), default=[])))
 

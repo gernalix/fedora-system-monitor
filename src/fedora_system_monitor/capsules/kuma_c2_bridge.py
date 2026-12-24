@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from fedora_system_monitor.capsules.operator_profile import OPERATOR_HOME
+
 import argparse
 from contextlib import closing
 import fcntl
@@ -15,8 +17,8 @@ import sys
 from typing import Any, Callable, Iterable, Mapping
 
 
-SSH_HELPER = Path("/home/daniele/projects/vm_oracle/scripts/oracle_ssh.sh")
-CAPTURE_SCRIPT = Path("/home/daniele/projects/codex-roadmap/tools/c2_issue_capture.py")
+SSH_HELPER = (OPERATOR_HOME / "projects/vm_oracle/scripts/oracle_ssh.sh")
+CAPTURE_SCRIPT = (OPERATOR_HOME / "projects/codex-roadmap/tools/c2_issue_capture.py")
 C3_DB = Path.home() / '.local/state/c3-control/roadmap.sqlite'
 REMOTE_QUERY = (
     "sudo -n sqlite3 -readonly -json /opt/uptime-kuma/data/kuma.db "

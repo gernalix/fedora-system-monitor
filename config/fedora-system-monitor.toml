@@ -3,7 +3,7 @@ config_version = 1
 [monitor]
 hostname = ""
 timezone = "Europe/Copenhagen"
-operator_user = "daniele"
+# Operator identity and home come from the installed account binding.
 database_path = "/var/lib/fedora-system-monitor/monitor.sqlite3"
 backup_directory = "/var/lib/fedora-system-monitor/backups"
 lock_path = "/run/fedora-system-monitor/collector.lock"
@@ -55,35 +55,19 @@ cooldown_seconds = 21600
 
 [services]
 auto_detect = true
-retired = ["user:workflowy-roadmap-sync.service", "user:livinggaul-x-source-availability.service", "user:c3-writer.service", "user:c3-web.service", "user:c3-symphony.service", "user:c3-runtime.service"]
-essential = ["NetworkManager.service", "firewalld.service", "user:discord-exporter-crawl.service"]
-secondary = ["bluetooth.service", "libvirtd.service", "podman.service", "docker.service", "rustdesk.service", "smartd.service", "sshd.service", "uptime-kuma.service", "fedora-diagnostics-telemetry.service", "x-repost-downloader.service", "amici-fb.service", "fedora-system-monitor-events.service", "fedora-system-monitor-prometheus.service", "user:activitywatch.service", "user:activitywatch-wayland-watcher.service", "user:espanso.service", "user:tailscale-systray.service", "user:adb-device-keeper.service", "user:telegram-insert-bot.service", "user:workflowy-bridge.service", "user:chrome-codex-switcher.service", "user:github-autosync.service", "user:repo-integrator.service", "user:activity-watch-uploader.service", "user:codex-usage-monitor.service", "user:codex-session-archive.service", "user:codex-usage-publisher.service", "user:prompt-history-sync.service", "user:personalhub-consolidation.service", "user:logseq-updater.service", "user:duplicate-photos-detector-watch.service", "user:sqlite-to-obsidian.service"]
-name_patterns = ["backup", "adb", "kuma", "megavault", "monitor"]
+# Keep service inventory, freshness windows and exceptions on the host.
+retired = []
+essential = ["NetworkManager.service", "firewalld.service"]
+secondary = ["smartd.service", "sshd.service"]
+name_patterns = ["backup", "monitor"]
 
-# Scheduled oneshot services need semantic freshness, not merely a successful
-# inactive state. Values are deliberately wider than their nominal timer cadence
-# so one slow run does not flap. The live reconciliation task must verify actual
-# installed unit names/cadences before provisioning dedicated Kuma monitors.
 [services.freshness_seconds]
-"x-repost-downloader.service" = 1800
-"user:sqlite-to-obsidian.service" = 600
-# Hourly reconcile plus 15 minutes for scheduling and completion.
-"user:github-autosync.service" = 4500
-"user:repo-integrator.service" = 300
-"user:personalhub-consolidation.service" = 300
-"user:activity-watch-uploader.service" = 3600
-"user:codex-usage-monitor.service" = 2400
-"user:codex-session-archive.service" = 2400
-"user:codex-usage-publisher.service" = 2400
-"user:prompt-history-sync.service" = 2400
-"user:logseq-updater.service" = 10800
-"amici-fb.service" = 129600
 
 [storage]
 # Exact mount-point alert exclusions; events and metrics are still retained.
 ignore_alert_mountpoints = []
-known_labels = ["Ventoy", "VTOYEFI", "VEEAMRE", "Seagate4TB"]
-known_model_patterns = ["Samsung Portable SSD T7", "Seagate"]
+known_labels = []
+known_model_patterns = []
 small_filesystem_max_gib = 5.0
 small_filesystem_min_free_mib = 128
 # Configure optional volumes by filesystem UUID in the host's config.toml.
@@ -93,28 +77,19 @@ capacity_alert_exempt_uuids = []
 capacity_overrides = []
 
 [inventory]
-user_home = "/home/daniele"
-android_sdk = "/home/daniele/Android/Sdk"
-manual_paths = ["/opt", "/usr/local", "/home/daniele/.local/opt", "/home/daniele/.local/bin"]
-launcher_paths = ["/usr/share/applications", "/usr/local/share/applications", "/home/daniele/.local/share/applications"]
-appimage_paths = ["/home/daniele/Applications", "/home/daniele/.local/opt", "/home/daniele/Downloads"]
-directory_size_paths = ["/var", "/home/daniele/MegaVault", "/home/daniele/Downloads"]
 max_scan_depth = 4
 metadata_hash_max_bytes = 16777216
 
 [context]
-activitywatch_data_path = "/home/daniele/projects/activity-watch-data"
-output_directory = "/home/daniele/projects/fedora-context-data"
+# Derived from the operator home. Overrides must be absolute, private and outside Git.
+# ActivityWatch input is .local/share/activity-watch-data/current.
+# Local output is .local/share/fedora-system-monitor/context.
 sync_lookback_minutes = 30
 overlap_minutes = 10
 max_backfill_hours = 48
 incident_before_minutes = 10
 incident_after_minutes = 5
 git_push = false
-git_remote = "origin"
-git_branch = "main"
-expected_repository = "gernalix/fedora-context-data"
-git_timeout_seconds = 120
 
 [thresholds.disk]
 warning_free_percent = 20.0
@@ -180,8 +155,7 @@ backup_weekly_count = 8
 backup_monthly_count = 12
 
 [notifications]
-uptime_kuma_credentials = "/home/daniele/.config/codex/secrets/fedora_system_monitor_uptime_kuma.toml"
-telegram_credentials = "/home/daniele/.config/codex/secrets/telegram.env"
+# Standard providers use 1Password. Never copy secrets into this file.
 filesystem_free_change_gib = 1.0
 reminder_seconds = 21600
 timeout_seconds = 5

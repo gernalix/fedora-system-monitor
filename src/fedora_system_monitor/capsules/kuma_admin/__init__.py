@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from fedora_system_monitor.capsules.operator_profile import OPERATOR_HOME
+
 import json
 import os
 import secrets
@@ -35,7 +37,7 @@ DEFAULT_MONITORS = (
     KumaMonitorSpec("software", "Fedora Software", "Fedora software health: package transactions, pending updates and inventory changes.", 5400, 900, 2),
 )
 
-CANONICAL_ORACLE_SSH_HELPER = Path("/home/daniele/projects/vm_oracle/scripts/oracle_ssh.sh")
+CANONICAL_ORACLE_SSH_HELPER = (OPERATOR_HOME / "projects/vm_oracle/scripts/oracle_ssh.sh")
 CANONICAL_KUMA_CONTAINER = "uptime-kuma"
 
 

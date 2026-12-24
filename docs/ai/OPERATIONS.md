@@ -80,11 +80,11 @@ OPS.udev_remove=RUN systemctl --no-block is retained only for remove because liv
 OPS.database_compact=WAL checkpoint TRUNCATE plus PRAGMA optimize reuses free pages and intentionally avoids automatic full VACUUM
 OPS.dashboard=fedora-system-monitor dashboard;timeline;trends;service-history are bounded read-only SQLite views
 OPS.prometheus=Start fedora-system-monitor-prometheus.service explicitly or run prometheus CLI;default bind=127.0.0.1:9109;unit remains disabled unless intentionally enabled
-CADENCE.context=Every 15 minutes correlate monitor events/alerts/key metrics with ActivityWatch foreground/AFK/tab mirror
+CADENCE.context=Every 15 minutes correlate monitor events/alerts/key metrics with ActivityWatch foreground/AFK/tab projection
 OPS.context_query=fedora-system-monitor context around <timestamp>;context incident <incident-id>;context latest --type <type>
 OPS.context_sync=fedora-system-monitor context sync; resumes from last-sync with overlap and bounded catch-up
-OPS.context_publish=Set context.git_push=true only after private gernalix/fedora-context-data exists at configured output path
-SECURITY.context=Publisher runs as daniele, exact repo/branch validation, bounded Git, unrelated dirty files fail closed; raw ActivityWatch URLs excluded
+OPS.context_publish=Local export only. Keep context.git_push false. Preserve historical repositories offline.
+SECURITY.context=Operator-owned local projection, 0700 directories and 0600 files. The context unit has no network access. No Git transport or Git output path is allowed.
 
 FEATURE.resource_rescue=Existing events daemon PSI/adaptive thread; user-owned event-driven UI oneshot; no second continuous daemon/timer; numeric state only in existing SQLite
 OPS.resource_rescue=fedora-system-monitor resource-rescue status --json

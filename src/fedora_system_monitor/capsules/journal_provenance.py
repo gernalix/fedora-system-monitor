@@ -5,6 +5,8 @@ journald. COREDUMP_* and SYSLOG_IDENTIFIER are payload, not producer identity.
 """
 from __future__ import annotations
 
+from fedora_system_monitor.capsules.operator_profile import OPERATOR_USER
+
 from collections.abc import Mapping
 import pwd
 import re
@@ -18,7 +20,7 @@ _SLEEP_UNITS = {
 
 def operator_uid(config: Mapping[str, object] | None = None) -> int | None:
     monitor = (config or {}).get("monitor", {})
-    user = monitor.get("operator_user", "daniele") if isinstance(monitor, Mapping) else "daniele"
+    user = monitor.get("operator_user", OPERATOR_USER) if isinstance(monitor, Mapping) else OPERATOR_USER
     try:
         return pwd.getpwnam(str(user)).pw_uid
     except KeyError:

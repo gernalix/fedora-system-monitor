@@ -63,7 +63,7 @@ class AppTests(unittest.TestCase):
     def test_kuma_runtime_cli_is_read_only_and_non_secret(self) -> None:
         output = io.StringIO()
         descriptor = {
-            "ssh_helper": "/home/daniele/projects/vm_oracle/scripts/oracle_ssh.sh",
+            "ssh_helper": "/srv/fixture/projects/vm_oracle/scripts/oracle_ssh.sh",
             "runtime": "docker",
             "instance": "uptime-kuma",
             "container_id": "abc123",
@@ -84,7 +84,7 @@ class AppTests(unittest.TestCase):
         payload = json.loads(output.getvalue())
         self.assertEqual(
             payload["ssh_helper"],
-            "/home/daniele/projects/vm_oracle/scripts/oracle_ssh.sh",
+            "/srv/fixture/projects/vm_oracle/scripts/oracle_ssh.sh",
         )
         self.assertEqual(payload["database_path"], "/srv/kuma-data/kuma.db")
         self.assertEqual(
@@ -581,13 +581,13 @@ class AppTests(unittest.TestCase):
                     severity="warning",
                     source="udisks2",
                     device_id="host",
-                    details={"mount_point": "/run/media/daniele/09FA16D309FA16D3"},
+                    details={"mount_point": "/run/media/fixture/ABCD0123456789EF"},
                     message="unsafe device removal",
                     occurred_at=datetime.now(timezone.utc) - timedelta(minutes=5),
                 )
                 with patch(
                     "fedora_system_monitor.capsules.runtime.coordinator.run_command",
-                    return_value=Namespace(ok=True,stdout=json.dumps({"filesystems":[{"target":"/run/media/daniele/09FA16D309FA16D3"}]})),
+                    return_value=Namespace(ok=True,stdout=json.dumps({"filesystems":[{"target":"/run/media/fixture/ABCD0123456789EF"}]})),
                 ):
                     recoveries = _derived_recoveries(
                         database,

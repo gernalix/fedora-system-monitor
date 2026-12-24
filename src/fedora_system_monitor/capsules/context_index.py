@@ -2,10 +2,10 @@
 
 The canonical sources remain:
 - /var/lib/fedora-system-monitor/monitor.sqlite3
-- gernalix/activity-watch-data (local checkout)
+- the private ActivityWatch SQLite archive (through its current projection)
 
 This capsule writes only deterministic, bounded derived views optimized for
-incident reconstruction and Git review.
+incident reconstruction on this host.
 """
 
 from __future__ import annotations
@@ -15,7 +15,7 @@ import json
 import os
 import re
 import sqlite3
-import subprocess
+import stat
 import tempfile
 from contextlib import contextmanager, suppress
 from datetime import date, datetime, time, timedelta, timezone
@@ -23,13 +23,15 @@ from pathlib import Path
 from typing import Any, Iterable, Mapping
 
 from fedora_system_monitor.capsules.config import redact_text
+from fedora_system_monitor.capsules.private_context import (
+    ContextIndexError, check_path, component, prepare_parent, private_file, private_root,
+)
 
 
 UTC = timezone.utc
 WINDOW_SCHEMA = "fedora-system-monitor.context-window.v1"
 INCIDENT_SCHEMA = "fedora-system-monitor.incident-bundle.v1"
 INDEX_SCHEMA = "fedora-system-monitor.context-index.v1"
-MANAGED_PREFIXES = ("metadata/", "timeline/", "incidents/", "summaries/")
 _ACTIVITY_TYPES = {"afkstatus", "currentwindow", "web.tab.current"}
 _MAX_TEXT = 500
 _MAX_CONTEXT_ROWS = 20_000
@@ -56,10 +58,6 @@ _METRIC_NAMES = {
     "power.profile",
     "service.active",
 }
-
-
-class ContextIndexError(RuntimeError):
-    """Raised when the derived context index cannot be updated safely."""
 
 
 def _parse_time(value: str | datetime) -> datetime:
@@ -107,10 +105,25 @@ def _json_details(value: object) -> dict[str, Any]:
 
 @contextmanager
 def _connection(path: str | Path):
-    uri = f"file:{Path(path).resolve()}?mode=ro&immutable=1"
+    db = Path(path)
+    check_path(db)
+    info = db.lstat()
+    if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+            or info.st_uid not in (0, os.geteuid()) or info.st_mode & 0o027):
+        raise ContextIndexError("Unsafe monitor database")
+    for suffix in ("-wal", "-shm", "-journal"):
+        sidecar = Path(str(db) + suffix)
+        if sidecar.is_symlink():
+            raise ContextIndexError("Unsafe monitor sidecar")
+    # Read a live WAL when present. Immutable mode would silently miss its data.
+    uri = db.as_uri() + "?mode=ro"
+    if not os.path.lexists(str(db) + "-wal") and not os.access(db.parent, os.W_OK):
+        uri += "&immutable=1"
     connection = sqlite3.connect(uri, uri=True, timeout=3)
     connection.row_factory = sqlite3.Row
     try:
+        connection.execute("PRAGMA trusted_schema=OFF")
+        connection.execute("PRAGMA query_only=ON")
         yield connection
     finally:
         connection.close()
@@ -127,7 +140,7 @@ def _days(start: datetime, end: datetime, *, include_previous: bool = False) -> 
 
 
 def _activity_metadata(root: Path) -> dict[str, dict[str, Any]]:
-    path = root / "metadata" / "buckets.json"
+    path = private_file(root / "metadata" / "buckets.json")
     try:
         document = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
@@ -203,25 +216,25 @@ def activity_records(
     """Read bounded ActivityWatch events overlapping [start, end].
 
     Only activity/AFK/tab context is materialized. Raw URLs are intentionally
-    excluded from this derived repository.
+    excluded from this private index.
     """
 
-    root_path = Path(root)
+    root_path = private_root(Path(root))
     buckets = _activity_metadata(root_path)
     records: list[dict[str, Any]] = []
     for bucket_id, meta in sorted(buckets.items()):
         bucket_type = str(meta.get("type") or "")
         if bucket_type not in _ACTIVITY_TYPES and "lock" not in bucket_id.lower():
             continue
-        storage_key = str(meta.get("storage_key") or bucket_id)
+        storage_key = component(str(meta.get("storage_key") or bucket_id))
         for day in _days(start, end, include_previous=True):
             path = root_path / "buckets" / storage_key / f"{day:%Y}" / f"{day:%m}" / f"{day.isoformat()}.jsonl"
             try:
-                lines = path.read_text(encoding="utf-8").splitlines()
+                lines = private_file(path).read_text(encoding="utf-8").splitlines()
             except FileNotFoundError:
                 continue
             except OSError as exc:
-                raise ContextIndexError(f"cannot read ActivityWatch partition {path}: {type(exc).__name__}") from exc
+                raise ContextIndexError(f"cannot read ActivityWatch partition: {type(exc).__name__}") from exc
             for line in lines:
                 if not line.strip():
                     continue
@@ -399,7 +412,7 @@ def build_incident_bundle(
 ) -> dict[str, Any]:
     incident = _incident_row(database_path, incident_id)
     if incident is None:
-        raise ContextIndexError(f"incident not found: {incident_id}")
+        raise ContextIndexError("Incident not found")
     window = build_context_window(
         database_path,
         activitywatch_data_path,
@@ -466,8 +479,8 @@ def latest_incident(
     return None
 
 
-def _atomic_write(path: Path, text: str) -> bool:
-    path.parent.mkdir(parents=True, exist_ok=True)
+def _atomic_write(root: Path, path: Path, text: str) -> bool:
+    prepare_parent(path, root)
     try:
         if path.read_text(encoding="utf-8") == text:
             return False
@@ -481,6 +494,11 @@ def _atomic_write(path: Path, text: str) -> bool:
             handle.flush()
             os.fsync(handle.fileno())
         os.replace(temp_path, path)
+        parent = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(parent)
+        finally:
+            os.close(parent)
         return True
     finally:
         with suppress(FileNotFoundError):
@@ -495,7 +513,7 @@ def _json_text(value: Any, *, pretty: bool = True) -> str:
 
 def _read_jsonl(path: Path) -> list[dict[str, Any]]:
     try:
-        lines = path.read_text(encoding="utf-8").splitlines()
+        lines = private_file(path).read_text(encoding="utf-8").splitlines()
     except FileNotFoundError:
         return []
     output: list[dict[str, Any]] = []
@@ -534,7 +552,7 @@ def _write_day(
     for row in records:
         merged[str(row["record_id"])] = row
     ordered = sorted(merged.values(), key=lambda row: (row["timestamp_utc"], row["record_id"]))
-    return _atomic_write(path, "".join(_json_text(row, pretty=False) for row in ordered))
+    return _atomic_write(root, path, "".join(_json_text(row, pretty=False) for row in ordered))
 
 
 def _write_summary(root: Path, day: date) -> bool:
@@ -560,7 +578,7 @@ def _write_summary(root: Path, day: date) -> bool:
         "by_category": dict(sorted(by_category.items())),
         "incident_ids": sorted(incidents),
     }
-    return _atomic_write(root / "summaries" / f"{day.isoformat()}.json", _json_text(document))
+    return _atomic_write(root, root / "summaries" / f"{day.isoformat()}.json", _json_text(document))
 
 
 def _incident_ids_in_records(records: Iterable[dict[str, Any]]) -> list[str]:
@@ -573,142 +591,12 @@ def _incident_ids_in_records(records: Iterable[dict[str, Any]]) -> list[str]:
 
 
 def _read_last_sync(root: Path) -> datetime | None:
-    path = root / "metadata" / "last-sync.json"
+    path = private_file(root / "metadata" / "last-sync.json")
     try:
         value = json.loads(path.read_text(encoding="utf-8"))
         return _parse_time(str(value["window_end_utc"]))
     except (OSError, KeyError, TypeError, ValueError, json.JSONDecodeError):
         return None
-
-
-_GITHUB_RE = re.compile(r"github\.com[:/]([^/]+/[^/]+?)(?:\.git)?/?$")
-
-
-def _repo_slug(remote: str) -> str | None:
-    match = _GITHUB_RE.search(remote.strip())
-    return match.group(1) if match else None
-
-
-class ContextGitRepo:
-    """Fail-closed publisher for the dedicated derived-data repository."""
-
-    def __init__(
-        self,
-        root: str | Path,
-        *,
-        expected_repo: str,
-        remote: str = "origin",
-        branch: str = "main",
-        timeout_seconds: int = 120,
-    ):
-        self.root = Path(root)
-        self.expected_repo = expected_repo
-        self.remote = remote
-        self.branch = branch
-        self.timeout_seconds = max(10, int(timeout_seconds))
-        self.env = os.environ.copy()
-        self.env["GIT_TERMINAL_PROMPT"] = "0"
-        self.env.setdefault("GIT_SSH_COMMAND", "ssh -o BatchMode=yes -o ConnectTimeout=15")
-
-    def run(self, *args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
-        try:
-            return subprocess.run(
-                ["git", *args],
-                cwd=self.root,
-                env=self.env,
-                text=True,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                timeout=self.timeout_seconds,
-                check=check,
-            )
-        except subprocess.TimeoutExpired as exc:
-            raise ContextIndexError(f"git {' '.join(args[:2])} timed out") from exc
-        except subprocess.CalledProcessError as exc:
-            detail = (exc.stderr or exc.stdout or "git command failed").strip().splitlines()[-1]
-            raise ContextIndexError(f"git {' '.join(args[:2])} failed: {_clean(detail, 300)}") from exc
-
-    def validate(self) -> None:
-        if not (self.root / ".git").exists():
-            raise ContextIndexError(f"context output is not a git repository: {self.root}")
-        branch = self.run("branch", "--show-current").stdout.strip()
-        if branch != self.branch:
-            raise ContextIndexError(f"context repository must be on {self.branch}, found {branch or 'detached'}")
-        slug = _repo_slug(self.run("remote", "get-url", self.remote).stdout.strip())
-        if slug != self.expected_repo:
-            raise ContextIndexError(f"unexpected context repository remote: {slug or 'unknown'}")
-
-    def dirty_paths(self) -> list[str]:
-        raw = self.run("status", "--porcelain", "-z").stdout
-        paths: list[str] = []
-        items = raw.split("\0")
-        index = 0
-        while index < len(items):
-            item = items[index]
-            index += 1
-            if not item:
-                continue
-            path = item[3:] if len(item) >= 4 else item
-            if item[:2].strip().startswith(("R", "C")) and index < len(items) and items[index]:
-                paths.append(items[index])
-                index += 1
-            paths.append(path)
-        return paths
-
-    def assert_managed_dirty(self) -> None:
-        unexpected = [path for path in self.dirty_paths() if not path.startswith(MANAGED_PREFIXES)]
-        if unexpected:
-            raise ContextIndexError("unrelated context-repo changes: " + ", ".join(unexpected[:8]))
-
-    def fetch(self) -> None:
-        self.run("fetch", "--prune", self.remote, self.branch)
-
-    def ahead_behind(self) -> tuple[int, int]:
-        result = self.run("rev-list", "--left-right", "--count", f"HEAD...{self.remote}/{self.branch}")
-        parts = result.stdout.strip().split()
-        if len(parts) != 2:
-            raise ContextIndexError("cannot determine context repository divergence")
-        return int(parts[0]), int(parts[1])
-
-    def reconcile(self) -> None:
-        self.validate()
-        self.assert_managed_dirty()
-        if self.dirty_paths():
-            self.commit("Context index recovery")
-        self.fetch()
-        ahead, behind = self.ahead_behind()
-        if behind:
-            if ahead:
-                self.run("rebase", f"{self.remote}/{self.branch}")
-            else:
-                self.run("merge", "--ff-only", f"{self.remote}/{self.branch}")
-        ahead, _ = self.ahead_behind()
-        if ahead:
-            self.run("push", self.remote, f"HEAD:{self.branch}")
-
-    def commit(self, message: str) -> bool:
-        self.assert_managed_dirty()
-        self.run("add", "--all", "--", ".")
-        if self.run("diff", "--cached", "--quiet", check=False).returncode == 0:
-            return False
-        self.run("commit", "-m", message)
-        return True
-
-    def commit_and_push(self, message: str) -> bool:
-        changed = self.commit(message)
-        self.fetch()
-        ahead, behind = self.ahead_behind()
-        if behind:
-            self.run("rebase", f"{self.remote}/{self.branch}")
-            ahead, _ = self.ahead_behind()
-        if ahead:
-            try:
-                self.run("push", self.remote, f"HEAD:{self.branch}")
-            except ContextIndexError:
-                self.fetch()
-                self.run("rebase", f"{self.remote}/{self.branch}")
-                self.run("push", self.remote, f"HEAD:{self.branch}")
-        return changed
 
 
 def sync_context_index(
@@ -722,24 +610,19 @@ def sync_context_index(
     incident_before_minutes: int = 10,
     incident_after_minutes: int = 5,
     publish_git: bool = False,
-    expected_repo: str = "gernalix/fedora-context-data",
-    git_remote: str = "origin",
-    git_branch: str = "main",
-    git_timeout_seconds: int = 120,
+    **legacy_options: Any,
 ) -> dict[str, Any]:
+    # Old callers may still supply a remote. No option can enable publication.
+    if publish_git or legacy_options.keys() - {
+        "expected_repo", "git_remote", "git_branch", "git_timeout_seconds"
+    }:
+        raise ContextIndexError("Context publication is disabled")
     root = Path(output_directory)
-    root.mkdir(parents=True, exist_ok=True)
-
-    publisher = None
-    if publish_git:
-        publisher = ContextGitRepo(
-            root,
-            expected_repo=expected_repo,
-            remote=git_remote,
-            branch=git_branch,
-            timeout_seconds=git_timeout_seconds,
-        )
-        publisher.reconcile()
+    source = private_root(Path(activitywatch_data_path))
+    if (root == source or root in source.parents or source in root.parents
+            or root in Path(database_path).parents):
+        raise ContextIndexError("Context output must be separate from its sources")
+    private_root(root, create=True)
 
     end = _now()
     if since_minutes is not None:
@@ -758,6 +641,7 @@ def sync_context_index(
     activity = activity_records(activitywatch_data_path, start=start, end=end)
     records = sorted(monitor + activity, key=lambda row: (row["timestamp_utc"], row["record_id"]))
 
+    incident_ids = [component(item) for item in _incident_ids_in_records(monitor)]
     changed_files = 0
     for day in _days(start, end):
         day_start = datetime.combine(day, time.min, tzinfo=UTC)
@@ -773,7 +657,6 @@ def sync_context_index(
         if _write_summary(root, day):
             changed_files += 1
 
-    incident_ids = _incident_ids_in_records(monitor)
     bundles_written = 0
     for incident_id in incident_ids:
         try:
@@ -786,28 +669,22 @@ def sync_context_index(
             )
         except ContextIndexError:
             continue
-        if _atomic_write(root / "incidents" / f"{incident_id}.json", _json_text(bundle)):
+        if _atomic_write(root, root / "incidents" / f"{incident_id}.json", _json_text(bundle)):
             changed_files += 1
         bundles_written += 1
 
     sources = {
         "schema": INDEX_SCHEMA,
-        "fedora_system_monitor": {
-            "database_path": str(Path(database_path)),
-            "repository": "gernalix/fedora-system-monitor",
-        },
-        "activitywatch": {
-            "data_path": str(Path(activitywatch_data_path)),
-            "repository": "gernalix/activity-watch-data",
-        },
-        "derived_repository": expected_repo,
+        "fedora_system_monitor": {"storage": "sqlite"},
+        "activitywatch": {"storage": "local-projection"},
+        "private": True,
         "layout": {
             "timeline": "timeline/YYYY/MM/YYYY-MM-DD.jsonl",
             "incidents": "incidents/<incident-id>.json",
             "summaries": "summaries/YYYY-MM-DD.json",
         },
     }
-    if _atomic_write(root / "metadata" / "sources.json", _json_text(sources)):
+    if _atomic_write(root, root / "metadata" / "sources.json", _json_text(sources)):
         changed_files += 1
 
     sync_meta = {
@@ -820,12 +697,8 @@ def sync_context_index(
         "activitywatch_record_count": len(activity),
         "incident_bundle_count": bundles_written,
     }
-    if _atomic_write(root / "metadata" / "last-sync.json", _json_text(sync_meta)):
+    if _atomic_write(root, root / "metadata" / "last-sync.json", _json_text(sync_meta)):
         changed_files += 1
-
-    git_changed = False
-    if publisher is not None:
-        git_changed = publisher.commit_and_push(f"Context index {_iso(end)}")
 
     return {
         "ok": True,
@@ -834,14 +707,12 @@ def sync_context_index(
         "records": len(records),
         "incident_bundles": bundles_written,
         "changed_files": changed_files,
-        "git_published": bool(publisher is not None),
-        "git_changed": git_changed,
-        "output_directory": str(root),
+        "git_published": False,
+        "git_changed": False,
     }
 
 
 __all__ = [
-    "ContextGitRepo",
     "ContextIndexError",
     "activity_records",
     "build_context_window",

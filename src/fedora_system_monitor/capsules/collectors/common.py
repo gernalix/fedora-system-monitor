@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from fedora_system_monitor.capsules.operator_profile import OPERATOR_USER
+
 from collections.abc import Iterable, Mapping, Sequence
 import hashlib
 import json
@@ -64,7 +66,7 @@ def external(
 
 
 def operator_identity(config: Mapping[str, Any]) -> tuple[str, Path, int]:
-    user = str(config_value(config, ("monitor", "operator_user"), default="daniele"))
+    user = str(config_value(config, ("monitor", "operator_user"), default=OPERATOR_USER))
     configured_home = config_value(config, ("inventory", "user_home"), default=None)
     try:
         account = pwd.getpwnam(user)

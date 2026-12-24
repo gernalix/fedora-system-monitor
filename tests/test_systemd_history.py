@@ -208,7 +208,7 @@ class SystemdHistoryTests(unittest.TestCase):
             "fedora_system_monitor.capsules.systemd_history.subprocess.run",
             return_value=SimpleNamespace(returncode=0, stdout=stdout, stderr=""),
         ) as run:
-            observed = _show_units("systemctl", "user", requested, user_account="daniele")
+            observed = _show_units("systemctl", "user", requested, user_account="fixture")
         self.assertEqual(observed["activitywatch.service"], ({"LoadState": "loaded", "ActiveState": "active"}, None))
         self.assertEqual(observed["legacy.timer"], ({"LoadState": "loaded", "ActiveState": "active"}, None))
         self.assertEqual(observed["missing.service"], ({"LoadState": "not-found", "ActiveState": "inactive"}, None))
@@ -216,7 +216,7 @@ class SystemdHistoryTests(unittest.TestCase):
         self.assertEqual(observed["unreported.service"], ({}, "unit_missing_from_systemctl_output"))
         run.assert_called_once()
         argv = run.call_args.args[0]
-        self.assertEqual(argv[:5], ["runuser", "--user", "daniele", "--", "env"])
+        self.assertEqual(argv[:5], ["runuser", "--user", "fixture", "--", "env"])
         self.assertIn("XDG_RUNTIME_DIR=/run/user/1000", argv)
         self.assertIn("DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus", argv)
         self.assertIn("--user", argv)
@@ -250,8 +250,8 @@ class SystemdHistoryTests(unittest.TestCase):
             "fedora_system_monitor.capsules.systemd_history._show_units",
             return_value={identity.unit: ({}, "user_manager_unavailable")},
         ) as show:
-            build_runtime_snapshot(self.database, output=output, user_account="daniele")
-        show.assert_called_once_with("systemctl", "user", [identity.unit], user_account="daniele")
+            build_runtime_snapshot(self.database, output=output, user_account="fixture")
+        show.assert_called_once_with("systemctl", "user", [identity.unit], user_account="fixture")
         row = json.loads(output.read_text())["units"][0]
         self.assertEqual(row["coverage"], "UNKNOWN")
         self.assertEqual(row["coverage_reason"], "user_manager_unavailable")

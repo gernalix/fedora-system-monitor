@@ -22,7 +22,7 @@ CONFIG = Path("/etc/fedora-system-monitor/config.toml")
 MARKER = ".internet-quality-revision"
 ENV = {"PATH": "/usr/sbin:/usr/bin:/bin", "LC_ALL": "C.UTF-8", "HOME": "/"}
 PREFIX = "src/fedora_system_monitor/capsules/"
-FILES = ("collectors/periodic.py", "config/__init__.py", "internet",
+FILES = ("operator_profile.py", "collectors/periodic.py", "config/__init__.py", "internet",
          "notifications/__init__.py", "reporting/__init__.py", "runtime/coordinator.py")
 ENABLE = b"\n[internet_quality]\nenabled = true\ntelegram = true\nkuma = true\n"
 

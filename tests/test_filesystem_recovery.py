@@ -11,8 +11,8 @@ from fedora_system_monitor.capsules.database import Database
 from fedora_system_monitor.capsules.runtime.filesystem_recovery import recovered_uuid, readonly_recoveries
 
 BOOT = 'a' * 32
-UUID = '11111111-2222-3333-4444-555555555555'
-OTHER = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'
+UUID = '00000000-0000-4000-8000-000000000001'
+OTHER = '00000000-0000-4000-8000-000000000002'
 DETAILS = {'kernel_device': 'sdc1', 'boot_id': BOOT, 'journal_cursor': 'synthetic', 'monotonic_usec': '1000000'}
 
 

@@ -1,6 +1,6 @@
 [Unit]
 Description=Fedora System Monitor event listener
-Documentation=file:/home/daniele/projects/fedora-system-monitor/docs/human/overview.md
+Documentation=file:@OPERATOR_HOME@/projects/fedora-system-monitor/docs/human/overview.md
 After=local-fs.target systemd-journald.service
 Requires=systemd-journald.service
 StartLimitIntervalSec=5min
@@ -9,7 +9,7 @@ StartLimitBurst=5
 [Service]
 Type=simple
 User=root
-Group=daniele
+Group=@GROUP@
 ExecStart=/usr/local/bin/fedora-system-monitor daemon
 Restart=always
 # Keep retries below the start limit during long daily SQLite maintenance.
@@ -42,7 +42,7 @@ CapabilityBoundingSet=
 ReadWritePaths=/var/lib/fedora-system-monitor /run/fedora-system-monitor
 # The reader owns these paths. Missing reader state must not prevent event capture.
 ReadWritePaths=-/run/1password-workflows -/var/lib/1password-workflows
-InaccessiblePaths=-/home/daniele/.ssh -/home/daniele/.config/gh -/home/daniele/.codex -/home/daniele/.mozilla -/home/daniele/.config/google-chrome -/home/daniele/.pki
+InaccessiblePaths=-@OPERATOR_HOME@/.ssh -@OPERATOR_HOME@/.config/gh -@OPERATOR_HOME@/.codex -@OPERATOR_HOME@/.mozilla -@OPERATOR_HOME@/.config/google-chrome -@OPERATOR_HOME@/.pki
 
 [Install]
 WantedBy=multi-user.target

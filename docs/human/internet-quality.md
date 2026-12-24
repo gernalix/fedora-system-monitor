@@ -43,7 +43,7 @@ copia i file in una directory temporanea, convalida il TOML e SQLite in
 memoria, scambia le copie e verifica il ritorno agli stessi contenuti.
 
 ```bash
-cd /home/daniele/projects/fedora-system-monitor
+cd ~/projects/fedora-system-monitor
 REV=$(git rev-parse HEAD)
 ./scripts/deploy-internet-quality.py check "$REV"
 sudo ./scripts/deploy-internet-quality.py install "$REV"
@@ -66,7 +66,7 @@ intatto lo storico. Il ripristino controlla le impronte e si ferma se nel
 frattempo un altro operatore ha modificato i file.
 
 ```bash
-cd /home/daniele/projects/fedora-system-monitor
+cd ~/projects/fedora-system-monitor
 REV=$(head -n 1 /usr/local/libexec/fedora-system-monitor/.internet-quality-revision)
 sudo ./scripts/deploy-internet-quality.py rollback "$REV"
 fedora-system-monitor status

@@ -229,3 +229,24 @@ behavior. Existing history is preserved.
 Before migrating an existing v7 live database, create and verify an online
 SQLite backup using the existing FSM Database.backup API. The migration itself
 is additive and transactional; it does not rewrite existing tables.
+
+## Installazione e dati privati
+
+Al primo avvio dell’installatore usa `sudo ./scripts/install.sh` dall’account
+dell’operatore oppure specifica `--operator NOME`. L’account deve avere una
+home propria e un gruppo di lettura privato. Negli aggiornamenti prevale il
+campo `monitor.operator_user` nella configurazione locale. I modelli in
+`systemd/` richiedono il rendering effettuato dagli script di installazione.
+Non copiarli direttamente. Per la correlazione con ActivityWatch consulta
+[l’indice locale](context-index.md).
+
+I controlli del backup su disco usano un identificativo conservato solo in
+`/var/lib/fedora-system-monitor/private/private-settings.sqlite`, di proprietà
+di root. L’installatore e l’aggiornamento del runtime leggono l’eventuale
+assegnazione dal modulo precedente senza eseguirlo. Verificano la nuova
+copia e rifiutano di sovrascrivere un’assegnazione differente. Per la prima
+configurazione di un controllo già autorizzato passa l’identificativo su
+standard input al modulo `device_settings.py --initialize-from-stdin` come
+root, fuori da log e cronologie dei comandi. Se l’assegnazione manca o è
+illeggibile, il controllo non può dichiarare il backup riuscito. Password
+e token restano in 1Password.

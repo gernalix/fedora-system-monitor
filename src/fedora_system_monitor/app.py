@@ -1,6 +1,8 @@
 """CLI composition root for Fedora System Monitor."""
 from __future__ import annotations
 
+from fedora_system_monitor.capsules.operator_profile import OPERATOR_HOME
+
 import argparse
 import json
 import sys
@@ -29,11 +31,11 @@ def build_parser() -> argparse.ArgumentParser:
     timeline.add_argument("--since-hours", type=int, default=24)
     context = subparsers.add_parser("context", help="correlate Fedora telemetry with ActivityWatch")
     context_sub = context.add_subparsers(dest="context_command", required=True)
-    context_sync = context_sub.add_parser("sync", help="refresh the derived context repository")
+    context_sync = context_sub.add_parser("sync", help="refresh the private local context index")
     context_sync.add_argument("--since-minutes", type=int)
     context_sync.add_argument("--activitywatch-data", type=Path)
     context_sync.add_argument("--output-dir", type=Path)
-    context_sync.add_argument("--no-push", action="store_true")
+    context_sync.add_argument("--no-push", action="store_true", help="compatibility flag, always local")
     context_around = context_sub.add_parser("around", help="show correlated context around a timestamp")
     context_around.add_argument("timestamp")
     context_around.add_argument("--before-minutes", type=int, default=10)
@@ -82,7 +84,7 @@ def build_parser() -> argparse.ArgumentParser:
         subparsers.add_parser(name)
     kuma = subparsers.add_parser("kuma-configure")
     kuma.add_argument("--base-url", required=True)
-    kuma.add_argument("--chrome-profile", type=Path, default=Path("/home/daniele/.var/app/com.google.Chrome/config/google-chrome"))
+    kuma.add_argument("--chrome-profile", type=Path, default=(OPERATOR_HOME / ".var/app/com.google.Chrome/config/google-chrome"))
     kuma.add_argument("--credentials", type=Path)
     kuma.add_argument("--service-unit", action="append", default=[], help="custom systemd service identity; repeatable, prefix user units with user:")
     kuma.add_argument("--prompt-history-freshness", action="store_true", help="provision the end-to-end ChatGPT export freshness monitor")

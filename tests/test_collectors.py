@@ -304,8 +304,11 @@ ExecMainExitTimestampMonotonic=0
 
         unit = "github-autosync.service"
         identity = "user:" + unit
-        path = Path(__file__).resolve().parents[1] / "config" / "fedora-system-monitor.toml"
-        policy = load_config(path)["services"]
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "policy.toml"
+            path.write_text(f'[services]\nsecondary = ["{identity}"]\n'
+                            f'[services.freshness_seconds]\n"{identity}" = 4500\n')
+            policy = load_config(path)["services"]
         self.assertIn(identity, policy["secondary"])
         limit = policy["freshness_seconds"][identity]
         self.assertEqual(limit, 4500)
@@ -567,14 +570,14 @@ NRestarts=1
             package = home / ".local" / "lib" / "node_modules" / "demo"
             package.mkdir(parents=True)
             (package / "package.json").write_text('{"name":"demo","version":"2.0.0"}', encoding="utf-8")
-            android = software._android_sdk_items(sdk, "daniele")
-            npm = software._npm_metadata_items(home, "daniele")
+            android = software._android_sdk_items(sdk, "fixture")
+            npm = software._npm_metadata_items(home, "fixture")
         self.assertEqual(android[0]["version"], "1.2.3")
         self.assertEqual(npm[0]["name"], "demo")
-        self.assertEqual(npm[0]["owner_user"], "daniele")
+        self.assertEqual(npm[0]["owner_user"], "fixture")
 
     def test_operator_command_uses_clean_dropped_privilege_environment(self) -> None:
-        account = SimpleNamespace(pw_name="daniele", pw_dir="/home/daniele", pw_uid=1000)
+        account = SimpleNamespace(pw_name="fixture", pw_dir="/srv/fixture", pw_uid=1000)
         captured: list[str] = []
 
         def fake_external(config: object, args: list[str], **kwargs: object) -> CommandResult:
@@ -582,11 +585,11 @@ NRestarts=1
             return command_result("[]")
 
         with mock.patch.object(collector_common.pwd, "getpwnam", return_value=account), mock.patch.object(collector_common.pwd, "getpwuid", return_value=SimpleNamespace(pw_name="root")), mock.patch.object(collector_common, "external", side_effect=fake_external):
-            collector_common.operator_external({}, ["flatpak", "list", "--user"])
-        self.assertEqual(captured[:5], ["runuser", "-u", "daniele", "--", "env"])
+            collector_common.operator_external({"monitor": {"operator_user": "fixture"}}, ["flatpak", "list", "--user"])
+        self.assertEqual(captured[:5], ["runuser", "-u", "fixture", "--", "env"])
         self.assertIn("-i", captured)
-        self.assertIn("HOME=/home/daniele", captured)
-        self.assertIn("XDG_DATA_HOME=/home/daniele/.local/share", captured)
+        self.assertIn("HOME=/srv/fixture", captured)
+        self.assertIn("XDG_DATA_HOME=/srv/fixture/.local/share", captured)
         self.assertNotIn("token", " ".join(captured).lower())
 
     def test_coredump_records_basename_without_arguments(self) -> None:
@@ -597,7 +600,7 @@ NRestarts=1
                     "pid": 22,
                     "uid": 1000,
                     "sig": 11,
-                    "exe": "/home/user/private/qemu-system-x86_64-headless",
+                    "exe": "/srv/fixture/private/qemu-system-x86_64-headless",
                     "cmdline": "--password secret",
                     "corefile": "present",
                     "size": 99,
@@ -609,7 +612,7 @@ NRestarts=1
         event = result.events[0]
         self.assertEqual(event["details"]["executable"], "qemu-system-x86_64-headless")
         self.assertNotIn("cmdline", json.dumps(event))
-        self.assertNotIn("/home/", json.dumps(event))
+        self.assertNotIn("/srv/fixture/", json.dumps(event))
 
     def test_sqlite_ok_row_is_not_reported_as_integrity_failure(self) -> None:
         result = system_collectors.collect_db_check("daily", {}, IntegrityDatabase(), quick=True)

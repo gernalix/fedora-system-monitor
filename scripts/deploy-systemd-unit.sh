@@ -23,6 +23,9 @@ if [[ $# -lt 1 ]]; then
     exit 2
 fi
 
+RENDERED=$(mktemp -d /run/fedora-system-monitor-deploy.XXXXXXXX)
+trap 'rm -rf -- "$RENDERED"' EXIT
+/usr/bin/python3 -IB "$ROOT/scripts/render_installation.py" /etc/fedora-system-monitor/config.toml "$RENDERED" ""
 units=()
 for requested in "$@"; do
     unit=$(basename "$requested")
@@ -33,7 +36,7 @@ for requested in "$@"; do
             exit 2
             ;;
     esac
-    source="$ROOT/systemd/$unit"
+    source="$RENDERED/systemd/$unit"
     if [[ ! -f "$source" ]]; then
         printf 'Unit not found in checkout: %s\n' "$source" >&2
         exit 2
@@ -43,7 +46,7 @@ for requested in "$@"; do
 done
 
 for unit in "${units[@]}"; do
-    install -m 0644 "$ROOT/systemd/$unit" "/etc/systemd/system/$unit"
+    install -m 0644 "$RENDERED/systemd/$unit" "/etc/systemd/system/$unit"
 done
 
 if command -v restorecon >/dev/null; then

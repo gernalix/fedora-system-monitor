@@ -11,7 +11,7 @@ from fedora_system_monitor.capsules.alerting import AlertSignal, storage_alert_i
 from fedora_system_monitor.capsules.database import Database
 from fedora_system_monitor.capsules.runtime.coordinator import _derived_recoveries, _persist_signals
 
-MOUNT = '/run/media/daniele/VEEAMRE'
+MOUNT = '/run/media/fixture/EXAMPLE'
 CONFIG = {'storage': {'ignore_alert_mountpoints': [MOUNT]}}
 
 

@@ -8,7 +8,7 @@ Conflicts=shutdown.target
 [Service]
 Type=oneshot
 User=root
-Group=daniele
+Group=@GROUP@
 ExecStart=/usr/local/bin/fedora-system-monitor hook boot
 ExecStop=/usr/local/bin/fedora-system-monitor hook shutdown --only-if-stopping
 RemainAfterExit=yes

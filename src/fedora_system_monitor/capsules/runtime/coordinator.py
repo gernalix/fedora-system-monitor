@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from fedora_system_monitor.capsules.operator_profile import OPERATOR_HOME, OPERATOR_USER
+
 import argparse
 import json
 import logging
@@ -105,7 +107,7 @@ if SOURCE_ROOT.name == "src":
     SOURCE_ROOT = SOURCE_ROOT.parent
 SYSTEM_CONFIG = Path("/etc/fedora-system-monitor/config.toml")
 PROJECT_CONFIG = SOURCE_ROOT / "config/fedora-system-monitor.toml"
-MEGAVAULT_CLI = Path("/home/daniele/MegaVault/megavault.py")
+MEGAVAULT_CLI = (OPERATOR_HOME / "MegaVault/megavault.py")
 MEGAVAULT_SERVICE_SNAPSHOT = Path("/run/fedora-system-monitor/megavault-systemd-snapshot.json")
 SERVICE_RESOURCE_ADVISORIES = frozenset(
     f"service.resource.{metric}" for metric in (*RELATIVE_FLOORS, *COMPLETION_METRICS)
@@ -358,7 +360,7 @@ def _compositor_recoveries(db: Database, config: dict[str, Any]) -> list[AlertSi
         "AND name='desktop_compositor_failure' AND source='compositor-watch' "
         "AND device_id='desktop-compositor'"
     )
-    operator = str(config.get("monitor", {}).get("operator_user") or "daniele")
+    operator = str(config.get("monitor", {}).get("operator_user") or OPERATOR_USER)
     recoveries = []
     for row in rows:
         try:
@@ -1194,12 +1196,12 @@ def _reconcile_megavault_service_runtime(config: dict[str, Any], db: Database) -
         window_days=30,
         collector=SYSTEMD_HISTORY_COLLECTOR,
         registry=SYSTEMD_HISTORY_REGISTRY,
-        user_unit_dir=Path("/home/daniele/.config/systemd/user"),
-        user_account="daniele",
+        user_unit_dir=(OPERATOR_HOME / ".config/systemd/user"),
+        user_account=OPERATOR_USER,
     )
     MEGAVAULT_SERVICE_SNAPSHOT.chmod(0o640)
     command = [
-        "runuser", "--user", "daniele", "--", "python3", str(MEGAVAULT_CLI),
+        "runuser", "--user", OPERATOR_USER, "--", "python3", str(MEGAVAULT_CLI),
         "service-runtime", "reconcile", "--snapshot", str(MEGAVAULT_SERVICE_SNAPSHOT),
     ]
     result = run_command(command, timeout=180)
@@ -1705,11 +1707,7 @@ def _context_command(args: argparse.Namespace, config: dict[str, Any]) -> Any:
             max_backfill_hours=int(context["max_backfill_hours"]),
             incident_before_minutes=int(context["incident_before_minutes"]),
             incident_after_minutes=int(context["incident_after_minutes"]),
-            publish_git=bool(context["git_push"]) and not args.no_push,
-            expected_repo=str(context["expected_repository"]),
-            git_remote=str(context["git_remote"]),
-            git_branch=str(context["git_branch"]),
-            git_timeout_seconds=int(context["git_timeout_seconds"]),
+            publish_git=bool(context["git_push"]),
         )
     if args.context_command == "around":
         return build_context_window(

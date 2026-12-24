@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from fedora_system_monitor.capsules.operator_profile import OPERATOR_USER
+
 import json
 import tempfile
 import unittest
@@ -26,7 +28,7 @@ class ServiceRuntimeProjectionTests(unittest.TestCase):
 
         self.assertEqual("PASS", result["status"])
         argv = command.call_args.args[0]
-        self.assertEqual(["runuser", "--user", "daniele", "--"], argv[:4])
+        self.assertEqual(["runuser", "--user", OPERATOR_USER, "--"], argv[:4])
         self.assertIn("service-runtime", argv)
         self.assertEqual(4, result["receipt"]["matched"])
 

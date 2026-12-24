@@ -267,7 +267,7 @@ class UnitResources(unittest.TestCase):
         untrusted = {**event, "_SYSTEMD_USER_UNIT": "web.service"}
         with patch.object(scanner, "external", return_value=SimpleNamespace(ok=True,
                           stdout="\n".join(map(json.dumps, (event, untrusted, {**event, "MESSAGE_ID": scanner.FAILED}))))) as call:
-            boot = "01234567-89ab-cdef-0123-456789abcdef"
+            boot = "00000000-0000-4000-8000-000000000001"
             counters = scanner.journal_window({}, 1000, 1060, boot=boot)[self.unit]
             self.assertEqual((counters["restarts"], counters["failed_runs"]), (1, 1))
             command = call.call_args.args[1]

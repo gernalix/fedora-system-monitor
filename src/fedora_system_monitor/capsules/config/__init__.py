@@ -7,6 +7,8 @@ so additions to ``DEFAULT_CONFIG`` remain backward compatible.
 
 from __future__ import annotations
 
+from fedora_system_monitor.capsules.operator_profile import OPERATOR_HOME, OPERATOR_USER
+
 from copy import deepcopy
 from pathlib import Path
 import re
@@ -37,7 +39,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "monitor": {
         "hostname": "",
         "timezone": "Europe/Copenhagen",
-        "operator_user": "daniele",
+        "operator_user": OPERATOR_USER,
         "database_path": "/var/lib/fedora-system-monitor/monitor.sqlite3",
         "backup_directory": "/var/lib/fedora-system-monitor/backups",
         "lock_path": "/run/fedora-system-monitor/collector.lock",
@@ -63,7 +65,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "services": {
         "auto_detect": True,
         "retired": [],
-        "essential": ["NetworkManager.service", "firewalld.service", "user:discord-exporter-crawl.service"],
+        "essential": ["NetworkManager.service", "firewalld.service"],
         "secondary": [
             "bluetooth.service",
             "libvirtd.service",
@@ -79,8 +81,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "health_reports": {},
     },
     "storage": {
-        "known_labels": ["Ventoy", "VTOYEFI", "VEEAMRE", "Seagate4TB"],
-        "known_model_patterns": ["Samsung Portable SSD T7", "Seagate"],
+        "known_labels": [],
+        "known_model_patterns": [],
         "small_filesystem_max_gib": 5.0,
         "small_filesystem_min_free_mib": 128,
         "expected_devices": [],
@@ -89,26 +91,26 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "ignore_alert_mountpoints": [],
     },
     "inventory": {
-        "user_home": "/home/daniele",
-        "android_sdk": "/home/daniele/Android/Sdk",
-        "manual_paths": ["/opt", "/usr/local", "/home/daniele/.local/opt", "/home/daniele/.local/bin"],
+        "user_home": str(OPERATOR_HOME),
+        "android_sdk": str(OPERATOR_HOME / "Android/Sdk"),
+        "manual_paths": ["/opt", "/usr/local", str(OPERATOR_HOME / ".local/opt"), str(OPERATOR_HOME / ".local/bin")],
         "launcher_paths": [
             "/usr/share/applications",
             "/usr/local/share/applications",
-            "/home/daniele/.local/share/applications",
+            str(OPERATOR_HOME / ".local/share/applications"),
         ],
         "appimage_paths": [
-            "/home/daniele/Applications",
-            "/home/daniele/.local/opt",
-            "/home/daniele/Downloads",
+            str(OPERATOR_HOME / "Applications"),
+            str(OPERATOR_HOME / ".local/opt"),
+            str(OPERATOR_HOME / "Downloads"),
         ],
-        "directory_size_paths": ["/var", "/home/daniele/MegaVault", "/home/daniele/Downloads"],
+        "directory_size_paths": ["/var", str(OPERATOR_HOME / "MegaVault"), str(OPERATOR_HOME / "Downloads")],
         "max_scan_depth": 4,
         "metadata_hash_max_bytes": 16 * 1024 * 1024,
     },
     "context": {
-        "activitywatch_data_path": "/home/daniele/projects/activity-watch-data",
-        "output_directory": "/home/daniele/projects/fedora-context-data",
+        "activitywatch_data_path": str(OPERATOR_HOME / ".local/share/activity-watch-data/current"),
+        "output_directory": str(OPERATOR_HOME / ".local/share/fedora-system-monitor/context"),
         "sync_lookback_minutes": 30,
         "overlap_minutes": 10,
         "max_backfill_hours": 48,
@@ -117,7 +119,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "git_push": False,
         "git_remote": "origin",
         "git_branch": "main",
-        "expected_repository": "gernalix/fedora-context-data",
+        "expected_repository": "disabled",
         "git_timeout_seconds": 120,
     },
     "thresholds": {
@@ -199,8 +201,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "backup_monthly_count": 12,
     },
     "notifications": {
-        "uptime_kuma_credentials": "/home/daniele/.config/codex/secrets/fedora_system_monitor_uptime_kuma.toml",
-        "telegram_credentials": "/home/daniele/.config/codex/secrets/telegram.env",
+        "uptime_kuma_credentials": str(OPERATOR_HOME / ".config/codex/secrets/fedora_system_monitor_uptime_kuma.toml"),
+        "telegram_credentials": str(OPERATOR_HOME / ".config/codex/secrets/telegram.env"),
         "filesystem_free_change_gib": 1.0,
         "reminder_seconds": 21600,
         "timeout_seconds": 5,
@@ -581,6 +583,8 @@ def validate_config(config: Mapping[str, Any] | object) -> list[str]:
         if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0:
             errors.append(f"context.{key} must be a non-negative number")
     _require_bool(config, ("context", "git_push"), errors)
+    if _value(config, ("context", "git_push")) is True:
+        errors.append("context.git_push is no longer supported")
 
     threshold_orders = (
         (

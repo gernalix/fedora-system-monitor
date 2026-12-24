@@ -1,10 +1,10 @@
 {
   "project_name": "Fedora System Monitor",
   "project_slug": "fedora-system-monitor",
-  "project_root": "/home/daniele/projects/fedora-system-monitor",
+  "project_root": "~/projects/fedora-system-monitor",
   "git_remote": "https://github.com/gernalix/fedora-system-monitor.git",
-  "global_protocol": "/home/daniele/MegaVault/ai/MEGAVAULT_PROTOCOL.md",
-  "host_profile": "/home/daniele/MegaVault/ai/global/HOST_PROFILE.md",
+  "global_protocol": "~/MegaVault/ai/MEGAVAULT_PROTOCOL.md",
+  "host_profile": "~/MegaVault/ai/global/HOST_PROFILE.md",
   "ai_doc": "docs/ai/PROJECT.md",
   "human_doc": "docs/human/overview.md",
   "legacy_docs": "docs/legacy",

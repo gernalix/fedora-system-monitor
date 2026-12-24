@@ -14,7 +14,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 
 class OperatorExternalEnvironmentTests(unittest.TestCase):
     def test_operator_command_exports_runtime_and_dbus_session_bus(self) -> None:
-        account = SimpleNamespace(pw_name="daniele", pw_dir="/home/daniele", pw_uid=1000)
+        account = SimpleNamespace(pw_name="fixture", pw_dir="/srv/fixture", pw_uid=1000)
         captured: list[str] = []
 
         def fake_external(config: object, args: list[str], **kwargs: object) -> CommandResult:
@@ -26,9 +26,9 @@ class OperatorExternalEnvironmentTests(unittest.TestCase):
             mock.patch.object(common.pwd, "getpwuid", return_value=SimpleNamespace(pw_name="root")),
             mock.patch.object(common, "external", side_effect=fake_external),
         ):
-            common.operator_external({}, ["systemctl", "--user", "show", "demo.service"])
+            common.operator_external({"monitor": {"operator_user": "fixture"}}, ["systemctl", "--user", "show", "demo.service"])
 
-        self.assertEqual(captured[:5], ["runuser", "-u", "daniele", "--", "env"])
+        self.assertEqual(captured[:5], ["runuser", "-u", "fixture", "--", "env"])
         self.assertIn("XDG_RUNTIME_DIR=/run/user/1000", captured)
         self.assertIn("DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus", captured)
 

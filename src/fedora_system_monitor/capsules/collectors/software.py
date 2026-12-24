@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from fedora_system_monitor.capsules.operator_profile import OPERATOR_HOME
+
 from collections.abc import Mapping
 import json
 import os
@@ -268,10 +270,10 @@ def collect_software_history(scope: str, config: Mapping[str, Any], db: object) 
 
 
 def _metadata_config(config: Mapping[str, Any]) -> tuple[list[str], list[str], int, int]:
-    manual = list(config_value(config, ("inventory", "manual_paths"), default=["/opt", "/usr/local", "/home/daniele/.local/opt", "/home/daniele/.local/bin"]))
-    launchers = list(config_value(config, ("inventory", "launcher_paths"), default=["/usr/share/applications", "/usr/local/share/applications", "/home/daniele/.local/share/applications"]))
-    appimages = list(config_value(config, ("inventory", "appimage_paths"), default=["/home/daniele/Applications", "/home/daniele/.local/opt", "/home/daniele/Downloads"]))
-    user_home = Path(str(config_value(config, ("inventory", "user_home"), default="/home/daniele")))
+    manual = list(config_value(config, ("inventory", "manual_paths"), default=["/opt", "/usr/local", str(OPERATOR_HOME / ".local/opt"), str(OPERATOR_HOME / ".local/bin")]))
+    launchers = list(config_value(config, ("inventory", "launcher_paths"), default=["/usr/share/applications", "/usr/local/share/applications", str(OPERATOR_HOME / ".local/share/applications")]))
+    appimages = list(config_value(config, ("inventory", "appimage_paths"), default=[str(OPERATOR_HOME / "Applications"), str(OPERATOR_HOME / ".local/opt"), str(OPERATOR_HOME / "Downloads")]))
+    user_home = Path(str(config_value(config, ("inventory", "user_home"), default=str(OPERATOR_HOME))))
     icons = list(config_value(config, ("inventory", "icon_paths"), default=["/usr/share/icons/hicolor", "/usr/local/share/icons", str(user_home / ".local" / "share" / "icons")]))
     roots = list(dict.fromkeys(str(path) for path in manual + launchers + appimages))
     depth = int(config_value(config, ("inventory", "max_scan_depth"), default=4))
@@ -497,7 +499,7 @@ def collect_full_software_inventory(scope: str, config: Mapping[str, Any], db: o
         items.extend(_plain_tool_items(uv_output.stdout, "uv-tool", re.compile(r"^([A-Za-z0-9_.-]+)\s+v?([^\s]+)")))
     items.extend(_cargo_metadata_items(operator_home, operator))
 
-    sdk_root = Path(str(config_value(config, ("inventory", "android_sdk"), default="/home/daniele/Android/Sdk")))
+    sdk_root = Path(str(config_value(config, ("inventory", "android_sdk"), default=str(OPERATOR_HOME / "Android/Sdk"))))
     if sdk_root.is_dir():
         items.extend(_android_sdk_items(sdk_root, operator))
 

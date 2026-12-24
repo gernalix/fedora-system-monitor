@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import sqlite3
 import subprocess
 from pathlib import Path
 
+from fedora_system_monitor.capsules.device_settings import backup_device
 from fedora_system_monitor.capsules.notifications import configured_push_keys, send_named_heartbeat
 
 T7_KEY = "event_t7_restic"
-T7_UUID_LINK = Path("/dev/disk/by-uuid/4c75ac03-4c73-43f8-afd9-f90db49a74fc")
 T7_BACKUP_RECORD = Path("/var/lib/t7-restic-backup/last-backup.json")
 
 
@@ -21,10 +22,15 @@ def _backup_unit() -> dict[str, str]:
 
 
 def t7_backup_health(
-    device: Path = T7_UUID_LINK,
+    device: Path | None = None,
     record: Path = T7_BACKUP_RECORD,
 ) -> tuple[bool, str]:
     """Require a successful backup only for a present T7 attachment event."""
+    if device is None:
+        try:
+            device = backup_device()
+        except (OSError, sqlite3.Error, ValueError):
+            return False, "Backup device settings unavailable"
     try:
         state = _backup_unit()
         result = state.get("Result")

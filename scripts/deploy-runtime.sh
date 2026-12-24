@@ -27,9 +27,15 @@ if find "$ROOT/src/fedora_system_monitor" -type l -print -quit | grep -q .; then
     exit 1
 fi
 
+RENDERED=$(mktemp -d /run/fedora-system-monitor-deploy.XXXXXXXX)
+trap 'rm -rf -- "$RENDERED"' EXIT
+/usr/bin/python3 -IB "$ROOT/scripts/render_installation.py" /etc/fedora-system-monitor/config.toml "$RENDERED" ""
 install -d -m 0755 "$LIB_PARENT"
 STAGE=$(mktemp -d "$LIB_PARENT/.fedora-system-monitor.XXXXXX")
-cleanup() { [[ -z ${STAGE:-} ]] || rm -rf "$STAGE"; }
+cleanup() {
+    [[ -z ${STAGE:-} ]] || rm -rf -- "$STAGE"
+    rm -rf -- "$RENDERED"
+}
 trap cleanup EXIT
 
 install -d -m 0755 "$STAGE/fedora_system_monitor"
@@ -66,6 +72,8 @@ if find "$STAGE" \( ! -user root -o -perm /022 \) -print -quit | grep -q .; then
     exit 1
 fi
 
+/usr/bin/python3 -IB "$ROOT/src/fedora_system_monitor/capsules/device_settings.py" \
+    --import-previous "$LIB/fedora_system_monitor/capsules/event_jobs.py"
 OLD="$LIB_PARENT/.fedora-system-monitor.old-$STAMP"
 if [[ -e "$LIB" ]]; then
     mv "$LIB" "$OLD"
@@ -104,7 +112,7 @@ fi
 rm -rf "$OLD"
 
 systemd_drift=()
-for source in "$ROOT"/systemd/*.service "$ROOT"/systemd/*.timer "$ROOT"/systemd/*.path; do
+for source in "$RENDERED"/systemd/*.service "$RENDERED"/systemd/*.timer "$RENDERED"/systemd/*.path; do
     [[ -f "$source" ]] || continue
     unit=$(basename "$source")
     installed="/etc/systemd/system/$unit"

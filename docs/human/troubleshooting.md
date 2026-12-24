@@ -122,9 +122,9 @@ scrivibile. Un nome sdX riutilizzato, il disco assente o un registro silenzioso
 non bastano. La storia dell’incidente resta conservata; il recupero dello
 stato di mount non certifica l’integrità di tutti i dati o del backup.
 
-## Escludere VEEAMRE dagli allarmi
+## Escludere un volume dagli allarmi
 
-In `[storage]`, `ignore_alert_mountpoints = ["/run/media/daniele/VEEAMRE"]`
+In `[storage]`, `ignore_alert_mountpoints = ["/run/media/example/DEMO"]`
 esclude gli allarmi attribuibili a quel punto di mount, sia periodici sia
 da eventi. Gli eventi e le metriche restano conservati. Gli allarmi già
 attivi vengono chiusi con motivo `configured_mountpoint_exclusion`. Il

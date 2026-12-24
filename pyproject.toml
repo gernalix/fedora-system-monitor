@@ -9,7 +9,7 @@ description = "Low-overhead Fedora host monitoring with systemd, Python, and SQL
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
-authors = [{ name = "Daniele" }]
+authors = [{ name = "Fedora System Monitor contributors" }]
 dependencies = []
 
 [project.scripts]
