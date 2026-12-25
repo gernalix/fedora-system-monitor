@@ -29,6 +29,8 @@ architecture:
     with separate state and fixtures. The daily health metric reuses the full
     database-integrity result. Resource advisories remain separate from Kuma availability.
     The default Kuma configuration uses normal push status for storage alerts.
+    config/oracle-probe.json lists the remote targets. The migrated Telegram
+    Insert Bot is no longer an Oracle probe target.
     The shipped storage policy leaves expected devices, capacity exemptions and
     per-volume overrides empty. A host can declare an optional filesystem by UUID.
     Its absence is informational. While mounted, it follows the global percentage
@@ -39,6 +41,7 @@ architecture:
   important_paths:
   - src/fedora_system_monitor/capsules
   - config
+  - config/oracle-probe.json
   - systemd
   - hooks
   - udev
@@ -229,7 +232,7 @@ references:
   megavault: ~/MegaVault/megavault.sqlite
   c2: Historical-only reference; no dispatch or lifecycle writes.
 freshness:
-  reviewed_commit: a674461ae6d35523af766eb06febeaa8a6bc630e
+  reviewed_commit: 17dededfdeb136c849c7a1f0c0cbc27409214a35
   watch_paths:
   - .github/workflows
   - src
