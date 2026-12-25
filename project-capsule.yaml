@@ -56,6 +56,8 @@ architecture:
   - packaging
   - scripts/telegram_read_receipt_watch.py
 dependencies:
+- name: Bubblewrap, Bash and Node.js
+  purpose: Run the offline Python, shell and browser rescue checks in an isolated filesystem.
 - name: Python standard library
   purpose: Runtime, SQLite persistence, CLI, and tests.
 - name: systemd and native Fedora event interfaces
@@ -118,26 +120,43 @@ commands:
     - -q
     cwd: .
   test_full:
+    # Use a private root, a minimal account database and a read-only source tree.
     argv: &id001
     - bwrap
     - --die-with-parent
     - --unshare-net
     - --unshare-pid
     - --ro-bind
-    - /
-    - /
+    - /usr
+    - /usr
+    - --symlink
+    - usr/bin
+    - /bin
+    - --symlink
+    - usr/lib
+    - /lib
+    - --symlink
+    - usr/lib64
+    - /lib64
+    - --symlink
+    - usr/sbin
+    - /sbin
     - --tmpfs
-    - /home
-    - --tmpfs
+    - /etc
+    - --dir
     - /run
+    - --dir
+    - /home
+    - --dir
+    - /var/lib
+    - --dir
+    - /mnt
+    - --dir
+    - /media
+    - --perms
+    - '0700'
     - --tmpfs
     - /tmp
-    - --tmpfs
-    - /mnt
-    - --tmpfs
-    - /media
-    - --tmpfs
-    - /var/lib
     - --proc
     - /proc
     - --dev
@@ -165,9 +184,14 @@ commands:
     - '1'
     - /bin/bash
     - -c
-    - set -euo pipefail; PYTHONWARNINGS=error python3 -B -m unittest discover -s tests
-      -q; node tests/test_chrome_rescue.mjs; bash -n scripts/*.sh; PYTHONPYCACHEPREFIX=/tmp/pycache
-      python3 -m compileall -q src
+    - |-
+      set -euo pipefail
+      printf 'fixture:x:%s:%s:Fixture:/tmp:/bin/bash\n' "$(id -u)" "$(id -g)" > /etc/passwd
+      printf 'fixture:x:%s:\n' "$(id -g)" > /etc/group
+      PYTHONWARNINGS=error python3 -B -m unittest discover -s tests -q
+      node tests/test_chrome_rescue.mjs
+      for script in scripts/*.sh; do bash -n "$script"; done
+      PYTHONPYCACHEPREFIX=/tmp/pycache python3 -m compileall -q src scripts/render_installation.py
     cwd: .
   lint:
     argv:
