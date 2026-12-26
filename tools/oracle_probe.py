@@ -6,6 +6,8 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
+import stat
 import subprocess
 import tempfile
 import time
@@ -38,6 +40,29 @@ def check_job(unit: str, freshness_seconds: int, now_monotonic: float, now_wall:
     age = now_wall - last_success_wall if last_success_wall > 0 else None
     good = props.get("Result") == "success" and exit_status == 0 and age is not None and 0 <= age <= freshness_seconds
     return good, f"{unit}: result={props.get('Result', 'unknown')} age={round(age) if age is not None else 'missing'}s limit={freshness_seconds}s"
+
+
+def check_job_receipt(directory: Path, name: str, freshness_seconds: int, now_wall: float) -> tuple[bool, str]:
+    """A migrated job's completion time comes from its owner, never from file mtime."""
+    if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,62}", name):
+        return False, "invalid receipt name"
+    try:
+        fd = os.open(directory / f"{name}.receipt", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as stream:
+            info = os.fstat(stream.fileno())
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
+                    or stat.S_IMODE(info.st_mode) != 0o600 or info.st_nlink != 1):
+                return False, f"{name}: unsafe receipt"
+            raw = stream.read(32)
+    except OSError:
+        return False, f"{name}: receipt unavailable"
+    if raw == b"failed\n":
+        return False, f"{name}: producer failed"
+    match = re.fullmatch(rb"ok ([1-9][0-9]{0,9})\n", raw)
+    if not match:
+        return False, f"{name}: invalid receipt"
+    age = now_wall - int(match[1])
+    return 0 <= age <= freshness_seconds, f"{name}: age={round(age)}s limit={freshness_seconds}s"
 
 
 def check_daemon(unit: str, now_wall: float, state: dict) -> tuple[bool, str]:
@@ -108,6 +133,10 @@ def run(config_path: Path, state_path: Path) -> dict[str, object]:
             healthy, reason = check_http(target["url"])
         elif target["kind"] == "daemon":
             healthy, reason = check_daemon(target["unit"], now_wall, state)
+        elif target["kind"] == "job_receipt":
+            healthy, reason = check_job_receipt(
+                state_path.parent, target["receipt"], target["freshness_seconds"], now_wall,
+            )
         elif target["kind"] == "jobs":
             checks = [check_job(item["unit"], item["freshness_seconds"], now_monotonic, now_wall, state) for item in target["jobs"]]
             healthy = all(ok for ok, _ in checks)

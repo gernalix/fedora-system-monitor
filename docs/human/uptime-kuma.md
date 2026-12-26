@@ -158,6 +158,32 @@ Per runtime remoti, un probe nativo Kuma (ad esempio HTTP per Datasette) puo'
 essere il producer migliore; resta comunque registrato nello stesso inventario,
 con mapping al progetto e un'unica policy di naming/provisioning/readback.
 
+## Import giornaliero Workflowy su Fedora
+
+Fedora esegue l'import. Il probe Oracle conserva il monitor esistente e
+controlla la ricevuta di Fedora ogni minuto. Il timer Oracle dell'import
+rimane disattivato. La finestra di validità resta di 36 ore.
+
+Il produttore legge l'ultima esecuzione in `workflowy_import_runs` e
+confronta il risultato dell'unità utente con la copia JSON e il calendario
+pubblicato. Solo dopo un import riuscito e la conferma del calendario
+trasmette `ok <secondi Unix di finished_at>` tramite il trasporto SSH del
+feed. Se l'import fallisce, anche prima dell'apertura di SQLite, trasmette
+`failed`. Un calendario vuoto è ammesso. Ripetere l'invio dello stesso
+calendario conserva l'orario originale dell'import.
+
+Il ricevitore installa atomicamente `fedora-workflowy-import.receipt`
+accanto a `state.json` del probe. Il file contiene una sola riga ASCII
+terminata da LF, ha modo 0600 e appartiene all'utente del probe. Una
+ricevuta assente, non valida, futura, scaduta o negativa tiene il controllo
+in errore. I dati dei nodi e le credenziali rimangono fuori dalla ricevuta.
+
+Per il passaggio, verificare prima il produttore e la ricezione, poi
+attivare il lettore prima della configurazione `job_receipt`. Confrontare
+due cicli del probe con i record salvati da Kuma, usando il loro `run_id`.
+Per annullare il passaggio ripristinare prima la configurazione precedente
+e poi il lettore. Conservare le copie e tenere spento il vecchio import.
+
 ## Sospendere localmente gli invii a monitor già in pausa
 
 Fedora continua a controllare i servizi, registrare i dati e generare gli
