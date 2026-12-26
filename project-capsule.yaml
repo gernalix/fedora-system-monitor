@@ -29,8 +29,11 @@ architecture:
     with separate state and fixtures. The daily health metric reuses the full
     database-integrity result. Resource advisories remain separate from Kuma availability.
     The default Kuma configuration uses normal push status for storage alerts.
-    config/oracle-probe.json lists the remote targets. The migrated Telegram
-    Insert Bot is no longer an Oracle probe target.
+    tools/oracle_probe.py checks the remote targets in config/oracle-probe.json.
+    The migrated Telegram Insert Bot is no longer an Oracle probe target.
+    The GNOME extension feeds the private notification inbox. Its tests use
+    Gio and GLib with a mock Shell and a temporary inbox. The separate diagnostics
+    component supplies offline fixtures and is not installed with this monitor.
     The shipped storage policy leaves expected devices, capacity exemptions and
     per-volume overrides empty. A host can declare an optional filesystem by UUID.
     Its absence is informational. While mounted, it follows the global percentage
@@ -42,6 +45,10 @@ architecture:
   - src/fedora_system_monitor/capsules
   - config
   - config/oracle-probe.json
+  - tools/oracle_probe.py
+  - tools/reconcile_smartd.py
+  - gnome/fsm-desktop-notifications
+  - components/fedora-diagnostics/README.md
   - systemd
   - hooks
   - udev
@@ -56,8 +63,8 @@ architecture:
   - packaging
   - scripts/telegram_read_receipt_watch.py
 dependencies:
-- name: Bubblewrap, Bash and Node.js
-  purpose: Run the offline Python, shell and browser rescue checks in an isolated filesystem.
+- name: Bubblewrap, Bash, Node.js and GJS with Gio and GLib
+  purpose: Run offline Python, shell, browser rescue and desktop extension checks in an isolated filesystem.
 - name: Python standard library
   purpose: Runtime, SQLite persistence, CLI, and tests.
 - name: systemd and native Fedora event interfaces
@@ -189,9 +196,11 @@ commands:
       printf 'fixture:x:%s:%s:Fixture:/tmp:/bin/bash\n' "$(id -u)" "$(id -g)" > /etc/passwd
       printf 'fixture:x:%s:\n' "$(id -g)" > /etc/group
       PYTHONWARNINGS=error python3 -B -m unittest discover -s tests -q
+      (cd components/fedora-diagnostics && PYTHONPATH=src PYTHONWARNINGS=error python3 -B -m unittest discover -s tests -q)
       node tests/test_chrome_rescue.mjs
-      for script in scripts/*.sh; do bash -n "$script"; done
-      PYTHONPYCACHEPREFIX=/tmp/pycache python3 -m compileall -q src scripts/render_installation.py
+      gjs -m tests/test_desktop_notification_extension.mjs
+      for script in scripts/*.sh; do bash -n "$script"; test -x "$script"; done
+      PYTHONPYCACHEPREFIX=/tmp/pycache python3 -m compileall -q src tools scripts/render_installation.py
     cwd: .
   lint:
     argv:
@@ -256,7 +265,7 @@ references:
   megavault: ~/MegaVault/megavault.sqlite
   c2: Historical-only reference; no dispatch or lifecycle writes.
 freshness:
-  reviewed_commit: 17dededfdeb136c849c7a1f0c0cbc27409214a35
+  reviewed_commit: 12c1f9872a816d8fe0d1a9e55c78a5227105b8e7
   watch_paths:
   - .github/workflows
   - src
@@ -266,6 +275,13 @@ freshness:
   - hooks
   - config
   - pyproject.toml
+  - tools
+  - gnome
+  - components/fedora-diagnostics
+  - .megavault/commands-v1.json
+  - dev/project.metadata.json
+  - NV.txt
+  - VERSION
   - scripts
   - chrome
   - packaging
@@ -280,11 +296,13 @@ validation_hooks:
   cwd: .
   safe: true
 change_verification:
-- paths: ["docs/ai/OPERATIONS.md", "docs/ai/PROJECT.md", "docs/ai/SCHEMA.md", "README.md",
-          "docs/human/overview.md", "docs/human/internet-quality.md", "docs/human/uptime-kuma.md", "docs/human/timer-calendar.md"]
+- paths: ["docs/*", "README.md", ".gitignore", ".megavault/commands-v1.json", "dev/project.metadata.json", "NV.txt", "VERSION"]
   commands: [lint]
 - paths:
   - src/*
+  - tools/*
+  - gnome/*
+  - components/fedora-diagnostics/*
   - tests/*
   - .github/workflows/**
   - scripts/*
